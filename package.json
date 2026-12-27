@@ -1,0 +1,29 @@
+{
+  "name": "bilicc",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 1420 --strictPort",
+    "check": "tsc --noEmit",
+    "build": "npm run check && vite build",
+    "tauri": "tauri",
+    "test": "tsc src/core.ts --target es2022 --module esnext --skipLibCheck --outDir .test && node --test tests/core.test.mjs",
+    "test:player": "npm run build && node --test tests/watch.test.cjs tests/browse.test.cjs tests/personal.test.cjs tests/categories.test.cjs",
+    "dictionary": "node scripts/dictionary.mjs"
+  },
+  "dependencies": {
+    "lucide-react": "1.96.0",
+    "react": "19.2.4",
+    "react-dom": "19.2.4"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.11.4",
+    "@types/react": "19.2.14",
+    "@types/react-dom": "19.2.3",
+    "jsdom": "26.1.0",
+    "pinyin-pro": "3.29.5",
+    "typescript": "5.9.3",
+    "vite": "7.3.6"
+  }
+}

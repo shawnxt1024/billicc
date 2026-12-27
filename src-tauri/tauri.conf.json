@@ -1,0 +1,16 @@
+{
+  "productName":"Bilicc",
+  "identifier":"app.bilicc.desktop",
+  "build":{
+    "beforeDevCommand":"npm run dev",
+    "devUrl":"http://127.0.0.1:1420",
+    "beforeBuildCommand":"npm run build",
+    "frontendDist":"../dist"
+  },
+  "app":{
+    "withGlobalTauri":true,
+    "windows":[{"title":"Bilicc","fullscreen":true}],
+    "security":{"csp":"default-src 'self'; media-src 'self' blob: https://*.bilivideo.com https://*.bilivideo.cn; img-src 'self' https://i0.hdslb.com https://i1.hdslb.com https://i2.hdslb.com; connect-src 'self' ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'"}
+  },
+  "bundle":{"active":true,"targets":["nsis"],"icon":["icons/icon.ico"]}
+}

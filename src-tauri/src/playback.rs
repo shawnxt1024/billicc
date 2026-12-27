@@ -1,0 +1,179 @@
+use crate::auth::{data, Login};
+use serde_json::{json, Value};
+use tauri::State;
+
+type Reply = Result<Value, &'static str>;
+
+fn valid_id(id: &str) -> bool {
+    id.len() == 12 && id.starts_with("BV") && id.bytes().all(|b| b.is_ascii_alphanumeric())
+}
+
+fn parse_parts(info: &Value, profile: &str) -> Reply {
+    if info["rights"]["pay"] == 1
+        || info["is_upower_exclusive"] == true
+        || info["redirect_url"].as_str().is_some_and(|s| !s.is_empty())
+    {
+        return Err("restricted");
+    }
+    let pages:Vec<_>=info["pages"].as_array().ok_or("format")?.iter().filter_map(|p|{
+        let cid=p["cid"].as_u64().filter(|n|*n>0)?;
+        Some(json!({"cid":cid.to_string(),"name":p["part"].as_str().unwrap_or(""),"duration":p["duration"].as_u64().unwrap_or(0)}))
+    }).collect();
+    if pages.is_empty() {
+        return Err("format");
+    }
+    Ok(json!({"profile":profile,"pages":pages}))
+}
+
+#[tauri::command]
+pub async fn parts(bvid: String, state: State<'_, Login>) -> Reply {
+    if !valid_id(&bvid) {
+        return Err("input");
+    }
+    let (client, profile) = state.viewer()?;
+    let info = data(
+        client
+            .get("https://api.bilibili.com/x/web-interface/view")
+            .query(&[("bvid", &bvid)]),
+    )
+    .await?;
+    let mut detail = parse_parts(&info, &profile)?;
+    let mut card = info.clone();
+    card["bvid"] = json!(bvid);
+    detail["video"] = crate::auth::videos(&json!({"list":[card]}))?
+        .into_iter()
+        .next()
+        .unwrap_or(Value::Null);
+    Ok(detail)
+}
+
+fn parse_stream(info: &Value) -> Reply {
+    if info["is_preview"] == 1
+        || info["is_preview"] == true
+        || info["is_drm"] == true
+        || info["is_drm"] == 1
+    {
+        return Err("restricted");
+    }
+    let segments = info["durl"].as_array().ok_or("unsupported")?;
+    if segments.len() != 1
+        || !info["format"]
+            .as_str()
+            .is_some_and(|s| s.starts_with("mp4"))
+    {
+        return Err("unsupported");
+    }
+    let url =
+        reqwest::Url::parse(segments[0]["url"].as_str().ok_or("format")?).map_err(|_| "format")?;
+    let host = url.host_str().ok_or("format")?;
+    if url.scheme() != "https"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
+        || !(host.ends_with(".bilivideo.com") || host.ends_with(".bilivideo.cn"))
+    {
+        return Err("unsupported");
+    }
+    let quality = info["quality"].as_u64().ok_or("format")?;
+    let mut choices = vec![quality];
+    if let Some(values) = info["accept_quality"].as_array() {
+        for n in values.iter().filter_map(Value::as_u64) {
+            if matches!(n, 16 | 32 | 64 | 80) && !choices.contains(&n) {
+                choices.push(n)
+            }
+        }
+    }
+    choices.sort_unstable();
+    Ok(json!({"url":url.as_str(),"quality":quality,"choices":choices}))
+}
+
+async fn resolve(client: reqwest::Client, bvid: &str, cid: &str, quality: u32) -> Reply {
+    if !valid_id(bvid)
+        || !cid.parse::<u64>().is_ok_and(|n| n > 0)
+        || !matches!(quality, 16 | 32 | 64 | 80)
+    {
+        return Err("input");
+    }
+    let info = data(
+        client
+            .get("https://api.bilibili.com/x/player/playurl")
+            .query(&[
+                ("bvid", bvid),
+                ("cid", cid),
+                ("qn", &quality.to_string()),
+                ("fnval", "1"),
+                ("platform", "html5"),
+            ]),
+    )
+    .await?;
+    parse_stream(&info)
+}
+
+#[tauri::command]
+pub async fn stream(bvid: String, cid: String, quality: u32, state: State<'_, Login>) -> Reply {
+    resolve(state.viewer()?.0, &bvid, &cid, quality).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn rejects_untrusted_or_restricted_streams() {
+        let mut info = json!({"quality":64,"format":"mp4720","durl":[{"url":"https://cdn.bilivideo.com.example.org/a"}]});
+        assert_eq!(parse_stream(&info), Err("unsupported"));
+        info["durl"][0]["url"] = json!("https://cdn.bilivideo.com/a");
+        info["accept_quality"] = json!([64, 16, 16, 120]);
+        assert_eq!(parse_stream(&info).unwrap()["choices"], json!([16, 64]));
+        info["is_preview"] = json!(1);
+        assert_eq!(parse_stream(&info), Err("restricted"));
+    }
+    #[test]
+    fn separates_parts_and_blocks_paid_content() {
+        let mut info = json!({"pages":[{"cid":100},{"cid":200}]});
+        assert_eq!(
+            parse_parts(&info, "guest").unwrap()["pages"][1]["cid"],
+            "200"
+        );
+        info["rights"] = json!({"pay":1});
+        assert_eq!(parse_parts(&info, "guest"), Err("restricted"));
+    }
+    #[test]
+    #[ignore = "contacts Bilibili, metadata and HEAD only"]
+    fn live_playback() {
+        tauri::async_runtime::block_on(async {
+            let (client, profile) = Login::default().viewer().unwrap();
+            let list = crate::auth::popular(1).await.unwrap();
+            for item in list.iter().take(3) {
+                let id = item["id"].as_str().unwrap();
+                let info = data(
+                    client
+                        .get("https://api.bilibili.com/x/web-interface/view")
+                        .query(&[("bvid", id)]),
+                )
+                .await
+                .unwrap();
+                let Ok(detail) = parse_parts(&info, &profile) else {
+                    continue;
+                };
+                let cid = detail["pages"][0]["cid"].as_str().unwrap();
+                let Ok(media) = resolve(client.clone(), id, cid, 64).await else {
+                    continue;
+                };
+                let response = client
+                    .head(media["url"].as_str().unwrap())
+                    .send()
+                    .await
+                    .map_err(|e| e.without_url())
+                    .unwrap();
+                assert!(
+                    response.status().is_success(),
+                    "media status {}",
+                    response.status()
+                );
+                assert_eq!(response.headers()["accept-ranges"], "bytes");
+                return;
+            }
+            panic!("no progressive MP4 in first three items")
+        });
+    }
+}
