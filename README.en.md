@@ -4,9 +4,11 @@
 
 Bilicc is an independent Bilibili client built primarily for **Windows desktops** and designed for **remote control or keyboard navigation**. Connect your PC to a TV and use the arrow keys, OK, and Back to browse recommendations, search for videos, pick episodes, and control playback from the couch.
 
-![Bilicc guest home screen with a sidebar and eight recommended videos. A pink outline marks the selected video.](docs/images/home.png)
+<p align="center">
+  <a href="docs/images/home.webp"><img src="docs/images/home.webp" width="680" alt="Bilicc guest home screen with a sidebar and eight recommended videos. A pink outline marks the selected video."></a>
+</p>
 
-*Guest home screen at 1920 × 1080. Press OK to open the highlighted video.*
+*Guest home screen. Click the screenshot to enlarge it. Press OK to open the highlighted video.*
 
 ## Install and get started
 
