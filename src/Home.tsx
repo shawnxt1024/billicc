@@ -1,3 +1,4 @@
+import SeasonFollows from './SeasonFollows'
 import Watch from './Watch'
 import Settings from './Settings'
 import Personal,{feeds} from './Personal'
@@ -9,12 +10,13 @@ import Browse from './Browse'
 import Categories,{createRegions} from './Categories'
 
 const menuItems={
-  popular:'热门视频',categories:'分类',search:'搜索',recent:'继续观看',...feeds,
-  settings:'设置',sample:'播放样片',keys:'遥控器检测',quit:'退出应用',account:'扫码登录'
+  recommend:feeds.recommend,popular:'热门视频',categories:'分类',search:'搜索',recent:'继续观看',
+  following:feeds.following,folders:feeds.folders,
+  series:'追番追剧',settings:'设置',keys:'遥控器检测',quit:'退出应用',account:'扫码登录'
 }
 type Menu=keyof typeof menuItems
 const menuKeys=Object.keys(menuItems) as Menu[]
-const routes={sample:0,account:1,keys:2,quit:3}
+const routes={account:0,keys:1,quit:2}
 type Section=Exclude<Menu,keyof typeof routes|'popular'>
 export function createCatalog(load:(page:number)=>Promise<Video[]>){
   const known=new Map<string,Video>()
@@ -110,7 +112,7 @@ export default function Home({catalog,open,account}:Props){
     if(key==='popular'){
       if(items.length)select(Math.min(catalog.card,items.length-1))
       else reload(r=>r+1)
-    }else if(key==='sample'||key==='account'||key==='keys'||key==='quit')open(routes[key])
+    }else if(key==='account'||key==='keys'||key==='quit')open(routes[key])
     else enter(key)
   }
   useEffect(()=>{
@@ -135,9 +137,9 @@ export default function Home({catalog,open,account}:Props){
         }
         else if(k==='left'&&gridMove(card,items.length,k)===card)turn(page-1)
         else select(gridMove(card,items.length,k))
-      }else if(k==='back')open(3)
+      }else if(k==='back')open(routes.quit)
       else if(k==='ok')choose(menu)
-      else if(k==='right'&&menu==='categories')choose(menu)
+      else if(k==='right'&&(menu==='recommend'||menu==='categories'||menu==='series'))choose(menu)
       else if(k==='right'&&items.length)choose('popular')
       else if(k==='up'||k==='down')setMenu(menuKeys[move(menuKeys.indexOf(menu),menuKeys.length,k)])
     }
@@ -149,8 +151,9 @@ export default function Home({catalog,open,account}:Props){
     className={section===key?'current':''} onClick={()=>choose(key)}>{labels[key]}</button>)}</aside>
   if(section==='categories')return <Categories memory={catalog.regions} sidebar={sidebar}
     known={Array.from(catalog.known.values())} back={()=>enter(null)}/>
+  if(section==='series')return <SeasonFollows sidebar={sidebar} account={account} login={()=>open(routes.account)} back={()=>enter(null)}/>
   if(section==='settings')return <Settings back={()=>enter(null)}/>
-  if(section==='recommend'||section==='following'||section==='folders')return <Personal mode={section} account={account} login={()=>open(1)} back={()=>enter(null)}/>
+  if(section==='recommend'||section==='following'||section==='folders')return <Personal mode={section} account={account} login={()=>open(routes.account)} back={()=>enter(null)}/>
   if(section)return <Browse mode={section} known={Array.from(catalog.known.values())} back={()=>enter(null)}/>
   const item=items[card]
   if(detail&&item)return <Watch item={item} back={()=>show(false)}/>
@@ -172,7 +175,3 @@ export default function Home({catalog,open,account}:Props){
     <footer>↑ ↓ 选择　　→ 进入列表　　← → 在列表边缘翻页　　OK 查看详情　　返回键回菜单</footer>
   </section>
 }
-
-
-
-

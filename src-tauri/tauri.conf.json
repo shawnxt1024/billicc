@@ -12,5 +12,10 @@
     "windows":[{"title":"Bilicc","fullscreen":true}],
     "security":{"csp":"default-src 'self'; media-src 'self' blob: https://*.bilivideo.com https://*.bilivideo.cn; img-src 'self' https://i0.hdslb.com https://i1.hdslb.com https://i2.hdslb.com; connect-src 'self' ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'"}
   },
-  "bundle":{"active":true,"targets":["nsis"],"icon":["icons/icon.ico"]}
+  "bundle":{
+    "active":true,
+    "targets":["nsis"],
+    "icon":["icons/icon.ico"],
+    "windows":{"nsis":{"installMode":"currentUser","languages":["SimpChinese"]}}
+  }
 }

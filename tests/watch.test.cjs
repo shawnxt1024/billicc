@@ -1,7 +1,7 @@
 const {JSDOM}=require('jsdom'),fs=require('fs'),assert=require('node:assert/strict')
 const test=require('node:test')
 test('remote playback preserves progress across quality switches and parts',async t=>{
-const dom=new JSDOM('<div id="root"></div>',{url:'https://tauri.localhost/',runScripts:'outside-only'})
+const dom=new JSDOM('<div id="root"></div>',{url:'https://tauri.localhost/',runScripts:'outside-only',pretendToBeVisual:true})
 t.after(()=>dom.window.close())
 const w=dom.window,d=w.document,calls=[]
 w.__TAURI__={core:{invoke:async(cmd,args)=>{
@@ -12,6 +12,7 @@ w.__TAURI__={core:{invoke:async(cmd,args)=>{
  case 'popular':return Array.from({length:8},(_,i)=>({id:'BV'+i,title:'video'+args.page+i,author:'tester',views:55,seconds:12}))
  case 'parts':return {profile:'guest',pages:[1,2].map(n=>({name:'part'+n,cid:String(n),duration:200}))}
  case 'stream':return {quality:args.quality,choices:[16,64],url:'https://cdn.bilivideo.com/'+args.cid+'/'+args.quality}
+ case 'danmaku':return [[68,1,16777215,'<b>同步弹幕</b>'],[108,5,255,'定位后']]
  case 'start':return [[true]]
  case 'poll':return [0,'TestUser']
  case 'remember':throw 'storage'
@@ -57,5 +58,23 @@ const has=t=>assert.ok(d.body.textContent.includes(t),d.body.textContent)
  assert.equal(video().volume,0.55)
  await key(right);await wait(350)
  assert.equal(video().currentTime,69)
+ assert(!calls.includes('danmaku'))
+ await key(up,right,right,right,right,right,right)
+ focused('弹幕关')
+ await key(ok)
+ focused('弹幕开')
+ has('<b>同步弹幕</b>')
+ assert(!d.querySelector('.danmaku b'))
+ video().currentTime=109
+ await wait(80)
+ has('定位后')
+ assert(!d.body.textContent.includes('同步弹幕'))
+ await key(ok)
+ focused('弹幕关')
+ assert(!d.querySelector('.danmaku'))
+ assert.equal(w.localStorage.getItem('bilicc.danmaku'),'off')
+ await key(ok,back,back,ok)
+ assert.equal(w.localStorage.getItem('bilicc.danmaku'),'on')
+ assert(d.querySelector('.danmaku'))
+ assert.equal(calls.filter(c=>c==='danmaku').length,3)
 })
-

@@ -1,6 +1,6 @@
 import {progressKey} from './core'
 
-export type Video={id:string,title:string,author:string,description:string,views:number,seconds:number,cover:string|null}
+export type Video={id:string,badge?:string,historyCid?:string,progress?:number,viewed?:number,title:string,author:string,description:string,views:number,seconds:number,cover:string|null}
 export type Recent=Video&{cid:string,position:number,part:number,updated:number}
 type Invoke=<T>(cmd:string,args?:object)=>Promise<T>
 export const invoke=(window as Window & {__TAURI__?:{core:{invoke:Invoke}}}).__TAURI__?.core.invoke
@@ -21,7 +21,7 @@ export function recent(profile:string,known:Video[]){
     if(!k.startsWith(prefix)||!k.endsWith(':last'))continue
     const id=k.slice(prefix.length,-5)
     const cid=localStorage.getItem(k)
-    if(!cid||!/^BV[a-zA-Z0-9]+$/.test(id))continue
+    if(!cid||!/^(BV[a-zA-Z0-9]+|ss[0-9]+)$/.test(id))continue
     const position=Number(localStorage.getItem(progressKey(profile,id,cid)))
     if(!Number.isFinite(position)||position<15)continue
     let saved:Recent|undefined

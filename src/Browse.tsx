@@ -45,7 +45,7 @@ export default function Browse({mode,known,back,initialQuery=''}:Props){
   useEffect(()=>{
     if(!history||detail||busy)return
     let live=true
-    const missing=visible.filter(v=>v.title===v.id)
+    const missing=visible.filter(v=>v.title===v.id&&v.id.startsWith("BV"))
     async function fill(){
       for(const row of missing){
         if(!live)return
@@ -170,10 +170,8 @@ export default function Browse({mode,known,back,initialQuery=''}:Props){
         <em>{v.position?'续播 '+clockTime(v.position):clockTime(v.seconds)}</em>
         {!!v.position&&v.seconds>0&&<progress max={v.seconds} value={v.position}/>}
       </div>
-      <b>{v.title}</b><small>{v.part?'P'+v.part+' · ':''}{v.author}</small>
+      <b>{v.title}</b><small>{v.part?(v.id.startsWith('ss')?'第'+v.part+'集':'P'+v.part)+' · ':''}{v.author}</small>
     </button>)}</div>
     <footer>{!history&&'首行 ↑ 手机扫码搜索　　'}← → 边缘翻页　　OK 进入详情　　返回{initialQuery?'分类':history?'菜单':'修改关键词'}</footer>
   </section>
 }
-
-

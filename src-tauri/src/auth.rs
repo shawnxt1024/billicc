@@ -1,11 +1,11 @@
-// Experimental Web flow. Each attempt has an isolated, memory-only cookie jar.
+// The official login page owns the QR flow. Native API clients only receive the verified session.
 use qrcode::{Color, QrCode};
 use reqwest::{
     cookie::{CookieStore, Jar},
     Client,
 };
 use std::sync::Arc;
-const NAV: &str = "https://api.bilibili.com/x/web-interface/nav";
+pub(crate) const NAV: &str = "https://api.bilibili.com/x/web-interface/nav";
 use serde_json::Value;
 use std::{
     sync::Mutex,
@@ -13,14 +13,13 @@ use std::{
 };
 use tauri::State;
 
-const BASE: &str = "https://passport.bilibili.com/x/passport-login/web/qrcode";
 type Reply<T> = Result<T, &'static str>;
 
 struct Attempt {
     id: String,
     client: Client,
     jar: Arc<Jar>,
-    key: String,
+    browser: bool,
     created: Instant,
     verified: bool,
     mid: u64,
@@ -30,6 +29,11 @@ struct Attempt {
 pub struct Login(Mutex<Option<Attempt>>);
 
 pub(crate) async fn data(request: reqwest::RequestBuilder) -> Reply<Value> {
+    let mut body = response_body(request).await?;
+    Ok(body["data"].take())
+}
+
+pub(crate) async fn response_body(request: reqwest::RequestBuilder) -> Reply<Value> {
     let response = request.send().await.map_err(|_err| {
         #[cfg(test)]
         eprintln!("{:?}", _err.without_url());
@@ -51,7 +55,7 @@ pub(crate) async fn data(request: reqwest::RequestBuilder) -> Reply<Value> {
     if body["code"] != 0 {
         return Err("platform");
     }
-    Ok(body["data"].clone())
+    Ok(body)
 }
 
 fn client() -> Reply<Client> {
@@ -69,46 +73,130 @@ fn with_jar(jar: Arc<Jar>) -> Reply<Client> {
         .map_err(|_| "client")
 }
 
+use tauri::{webview::NewWindowResponse, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+
+const LOGIN_PAGE: &str =
+    "https://passport.bilibili.com/login?gourl=https%3A%2F%2Fwww.bilibili.com%2F";
+
+pub(crate) fn browser_dir(app: &tauri::AppHandle) -> Reply<std::path::PathBuf> {
+    #[cfg(debug_assertions)]
+    if let Some(dir) = std::env::var_os("BILICC_DEBUG_DATA_DIR") {
+        return Ok(std::path::PathBuf::from(dir).join("official-webview"));
+    }
+    Ok(app
+        .path()
+        .app_local_data_dir()
+        .map_err(|_| "storage")?
+        .join("official-webview"))
+}
+
+fn official_origin(url: &tauri::Url) -> bool {
+    url.scheme() == "https"
+        && url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && matches!(
+            url.host_str(),
+            Some("passport.bilibili.com" | "www.bilibili.com" | "account.bilibili.com")
+        )
+}
+
+fn login_label(id: &str) -> Reply<String> {
+    if id.len() != 36 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
+        return Err("input");
+    }
+    Ok(format!("signin-{id}"))
+}
+
+// Only Bilicc's own official WebView2 profile participates in login.
+pub(crate) fn browser_session(view: &WebviewWindow) -> Reply<Option<String>> {
+    let cookies = view
+        .cookies_for_url(NAV.parse().unwrap())
+        .map_err(|_| "cookie")?;
+    Ok(cookies
+        .iter()
+        .find(|c| c.name() == "SESSDATA" && !c.value().is_empty())
+        .map(|c| c.value().to_owned()))
+}
+
+fn clear_profile(view: &WebviewWindow) -> Reply<()> {
+    for c in view.cookies().map_err(|_| "storage")? {
+        view.delete_cookie(c).map_err(|_| "storage")?;
+    }
+    view.clear_all_browsing_data().map_err(|_| "storage")?;
+    if browser_session(view)?.is_some() {
+        return Err("storage");
+    }
+    Ok(())
+}
+
 #[tauri::command]
-pub async fn start(id: String, state: State<'_, Login>) -> Reply<Vec<Vec<bool>>> {
+pub async fn start(window: WebviewWindow, id: String, state: State<'_, Login>) -> Reply<()> {
+    if window.label() != "main" {
+        return Err("window");
+    }
+    let app = window.app_handle();
+    let label = login_label(&id)?;
     let jar = Arc::new(Jar::default());
     let client = with_jar(jar.clone())?;
-    *state.0.lock().unwrap() = Some(Attempt {
-        id: id.clone(),
-        client: client.clone(),
-        jar,
-        key: String::new(),
-        created: Instant::now(),
-        verified: false,
-        mid: 0,
-    });
-    let result = data(client.get(format!("{BASE}/generate"))).await?;
-    let qr = make_qr(&result)?;
-    let mut guard = state.0.lock().unwrap();
-    let attempt = guard.as_mut().filter(|a| a.id == id).ok_or("cancelled")?;
-    attempt.key = result["qrcode_key"].as_str().ok_or("format")?.to_owned();
-    Ok(qr)
+    {
+        let mut guard = state.0.lock().unwrap();
+        if guard.as_ref().is_some_and(|a| a.verified) {
+            return Err("busy");
+        }
+        *guard = Some(Attempt {
+            id: id.clone(),
+            client,
+            jar,
+            browser: true,
+            created: Instant::now(),
+            verified: false,
+            mid: 0,
+        });
+    }
+    let handle = app.clone();
+    let target = label.clone();
+    let view=WebviewWindowBuilder::new(app,&label,WebviewUrl::External("about:blank".parse().unwrap()))
+        .data_directory(browser_dir(app)?)
+        .title("Bilicc · B 站网页登录 · 确认后保存登录 · Esc 返回")
+        .visible(false).maximized(true)
+        .on_new_window(|_,_|NewWindowResponse::Deny)
+        .on_navigation(move |url|{
+            if url.as_str()=="https://bilicc.invalid/cancel" {
+                let app=handle.clone();
+                let target=target.clone();
+                tauri::async_runtime::spawn(async move{
+                    if let Some(w)=app.get_webview_window(&target){let _=w.destroy();}
+                });
+                return false;
+            }
+            url.as_str()=="about:blank"||official_origin(url)
+        })
+        .initialization_script(r#"if(window.top===window)window.addEventListener('keydown',e=>{
+            if(e.key==='Escape'||e.key==='BrowserBack'){e.preventDefault();location.assign('https://bilicc.invalid/cancel')}
+        },true)"#)
+        .build().map_err(|_|"window")?;
+    let show = || -> Reply<()> {
+        if !state.current(&id)? {
+            return Err("cancelled");
+        }
+        // A cancelled or expired account must not silently sign in on the next attempt.
+        if browser_session(&view)?.is_some() {
+            clear_profile(&view)?
+        }
+        view.navigate(LOGIN_PAGE.parse().unwrap())
+            .map_err(|_| "window")?;
+        view.show().map_err(|_| "window")?;
+        view.set_focus().map_err(|_| "window")
+    };
+    let result = show();
+    if result.is_err() {
+        let _ = view.destroy();
+    }
+    result
 }
 
-fn make_qr(result: &Value) -> Reply<Vec<Vec<bool>>> {
-    let url = result["url"].as_str().ok_or("format")?;
-    if !url.starts_with("https://passport.bilibili.com/")
-        && !url.starts_with("https://account.bilibili.com/h5/account-h5/auth/scan-web?")
-    {
-        return Err("url");
-    }
-    if result["qrcode_key"]
-        .as_str()
-        .unwrap_or("")
-        .trim()
-        .is_empty()
-    {
-        return Err("format");
-    }
-    render_qr(url)
-}
-
-fn render_qr(url: &str) -> Reply<Vec<Vec<bool>>> {
+pub(crate) fn render_qr(url: &str) -> Reply<Vec<Vec<bool>>> {
     let qr = QrCode::new(url.as_bytes()).map_err(|_| "qr")?;
     Ok((0..qr.width())
         .map(|y| (0..qr.width()).map(|x| qr[(x, y)] == Color::Dark).collect())
@@ -116,33 +204,51 @@ fn render_qr(url: &str) -> Reply<Vec<Vec<bool>>> {
 }
 
 #[tauri::command]
-pub async fn poll(id: String, state: State<'_, Login>) -> Reply<(i64, Option<String>)> {
-    let (client, key) = {
-        let guard = state.0.lock().unwrap();
-        let a = guard
-            .as_ref()
-            .filter(|a| a.id == id && !a.verified && !a.key.is_empty())
-            .ok_or("cancelled")?;
-        if a.created.elapsed().as_secs() >= 180 {
-            return Ok((86038, None));
-        }
-        (a.client.clone(), a.key.clone())
+pub async fn poll(
+    window: WebviewWindow,
+    id: String,
+    state: State<'_, Login>,
+) -> Reply<(i64, Option<String>)> {
+    if window.label() != "main" {
+        return Err("window");
+    }
+    let Some(view) = window.app_handle().get_webview_window(&login_label(&id)?) else {
+        return Ok((1, None));
     };
-    let result = data(
-        client
-            .get(format!("{BASE}/poll"))
-            .query(&[("qrcode_key", key)]),
-    )
-    .await?;
-    let code = result["code"].as_i64().ok_or("format")?;
     if !state.current(&id)? {
+        let _ = view.destroy();
         return Ok((86038, None));
     }
-    if code != 0 {
-        return Ok((code, None));
-    }
+    let Some(token) = browser_session(&view)? else {
+        return Ok((86101, None));
+    };
+    let client = {
+        let guard = state.0.lock().unwrap();
+        let attempt = guard
+            .as_ref()
+            .filter(|a| a.id == id && !a.verified)
+            .ok_or("cancelled")?;
+        attempt.jar.add_cookie_str(
+            &format!("SESSDATA={token}; Secure; Path=/; HttpOnly"),
+            &NAV.parse().unwrap(),
+        );
+        attempt.client.clone()
+    };
     let user = data(client.get(NAV)).await?;
-    state.finish(&id, &user)
+    if window
+        .app_handle()
+        .get_webview_window(view.label())
+        .is_none()
+    {
+        return Ok((1, None));
+    }
+    if browser_session(&view)?.as_deref() != Some(&token) {
+        return Ok((86101, None));
+    }
+    let result = state.finish(&id, &user);
+    let _ = view.destroy();
+    let _ = window.set_focus();
+    result
 }
 
 impl Login {
@@ -152,7 +258,7 @@ impl Login {
             .as_ref()
             .filter(|a| a.id == id && !a.verified)
             .ok_or("cancelled")?;
-        Ok(a.created.elapsed().as_secs() < 180)
+        Ok(a.created.elapsed().as_secs() < 600)
     }
 
     fn finish(&self, id: &str, user: &Value) -> Reply<(i64, Option<String>)> {
@@ -162,17 +268,17 @@ impl Login {
             .as_mut()
             .filter(|a| a.id == id && !a.verified)
             .ok_or("cancelled")?;
-        if a.created.elapsed().as_secs() >= 180 {
+        if a.created.elapsed().as_secs() >= 600 {
             return Ok((86038, None));
         }
         a.mid = user["mid"].as_u64().ok_or("identity")?;
         a.verified = true;
-        a.key.clear();
+
         Ok((0, Some(name)))
     }
 }
 
-fn identity(user: &Value) -> Reply<String> {
+pub(crate) fn identity(user: &Value) -> Reply<String> {
     if user["isLogin"] != true || user["mid"].as_u64().unwrap_or(0) == 0 {
         return Err("identity");
     }
@@ -185,11 +291,22 @@ fn identity(user: &Value) -> Reply<String> {
 }
 
 #[tauri::command]
-pub fn cancel(id: String, state: State<'_, Login>) {
-    let mut guard = state.0.lock().unwrap();
-    if guard.as_ref().is_some_and(|a| a.id == id) {
-        *guard = None;
+pub async fn cancel(window: WebviewWindow, id: String, state: State<'_, Login>) -> Reply<()> {
+    if window.label() != "main" {
+        return Err("window");
     }
+    {
+        let mut guard = state.0.lock().unwrap();
+        if guard.as_ref().is_some_and(|a| a.id == id) {
+            *guard = None;
+        }
+    }
+    if let Ok(label) = login_label(&id) {
+        if let Some(view) = window.app_handle().get_webview_window(&label) {
+            let _ = view.destroy();
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -198,20 +315,18 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn rejects_untrusted_urls_and_missing_key() {
+    fn login_only_allows_official_https_origins() {
+        assert!(official_origin(&LOGIN_PAGE.parse().unwrap()));
         for url in [
-            "https://account.bilibili.com.evil.test/",
-            "https://account.bilibili.com/other",
             "http://passport.bilibili.com/",
+            "https://passport.bilibili.com.evil.test/",
+            "https://www.bilibili.com:444/",
+            "https://bad@www.bilibili.com/",
         ] {
-            assert_eq!(make_qr(&json!({"url":url,"qrcode_key":"test"})), Err("url"));
+            assert!(!official_origin(&url.parse().unwrap()));
         }
-        assert_eq!(
-            make_qr(&json!({"url":"https://passport.bilibili.com/"})),
-            Err("format")
-        );
+        assert!(login_label("../main").is_err());
     }
-
     #[test]
     fn requires_confirmed_identity() {
         assert_eq!(
@@ -236,7 +351,7 @@ mod tests {
             id: "new".into(),
             client: client().unwrap(),
             jar: Arc::default(),
-            key: "test".into(),
+            browser: true,
             created: Instant::now(),
             verified: false,
             mid: 0,
@@ -247,34 +362,35 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "contacts Bilibili"]
-    fn live_qr() {
-        tauri::async_runtime::block_on(async {
-            let client = client().unwrap();
-            let result = data(client.get(format!("{BASE}/generate"))).await.unwrap();
-            make_qr(&result).unwrap();
-            let result = data(
-                client
-                    .get(format!("{BASE}/poll"))
-                    .query(&[("qrcode_key", result["qrcode_key"].as_str().unwrap())]),
-            )
-            .await
-            .unwrap();
-            assert_eq!(result["code"], 86101);
-        });
+    fn prior_sessions_remain_usable() {
+        assert_eq!(saved_session("old"), (false, "old"));
+        assert_eq!(saved_session("webv1:new"), (true, "new"));
     }
+}
 
-    #[test]
-    fn accepts_current_account_qr() {
-        let matrix = make_qr(&json!({"url":"https://account.bilibili.com/h5/account-h5/auth/scan-web?test=1","qrcode_key":"test"})).unwrap();
-        assert!(matrix.len() >= 21 && matrix.iter().all(|row| row.len() == matrix.len()));
-    }
+fn saved_session(value: &str) -> (bool, &str) {
+    value
+        .strip_prefix("webv1:")
+        .map(|token| (true, token))
+        .unwrap_or((false, value))
 }
 
 #[tauri::command]
 pub fn remember(app: tauri::AppHandle, state: State<'_, Login>) -> Reply<()> {
     let guard = state.0.lock().unwrap();
     let a = guard.as_ref().filter(|a| a.verified).ok_or("cancelled")?;
+    let token = session_token(a)?;
+    crate::vault::save(
+        &app,
+        if a.browser {
+            format!("webv1:{token}")
+        } else {
+            token
+        },
+    )
+}
+
+fn session_token(a: &Attempt) -> Reply<String> {
     let cookies = a.jar.cookies(&NAV.parse().unwrap()).ok_or("cookie")?;
     let token = cookies
         .to_str()
@@ -283,21 +399,62 @@ pub fn remember(app: tauri::AppHandle, state: State<'_, Login>) -> Reply<()> {
         .find_map(|s| s.trim().strip_prefix("SESSDATA="))
         .filter(|s| !s.is_empty())
         .ok_or("cookie")?;
-    crate::vault::save(&app, token.to_owned())
+    Ok(token.to_owned())
+}
+
+impl Login {
+    pub(crate) fn uses_web_login(&self) -> bool {
+        self.0
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|a| a.verified && a.browser)
+    }
+
+    pub(crate) fn official_session(&self) -> Reply<Option<(String, bool)>> {
+        let guard = self.0.lock().unwrap();
+        guard
+            .as_ref()
+            .filter(|a| a.verified)
+            .map(|a| session_token(a).map(|token| (token, a.browser)))
+            .transpose()
+    }
 }
 
 #[tauri::command]
-pub fn logout(app: tauri::AppHandle, state: State<'_, Login>) -> Reply<()> {
+pub async fn logout(app: tauri::AppHandle, state: State<'_, Login>) -> Reply<()> {
     let mut guard = state.0.lock().unwrap();
     *guard = None;
-    crate::vault::clear(&app)
+    drop(guard);
+    use tauri::Manager;
+    let cleared = crate::vault::clear(&app);
+    if let Some(player) = app.get_webview_window("official") {
+        player.destroy().map_err(|_| "window")?;
+    }
+    let dir = browser_dir(&app)?;
+    if dir.exists() {
+        let view = WebviewWindowBuilder::new(
+            &app,
+            "session-cleanup",
+            WebviewUrl::External("about:blank".parse().unwrap()),
+        )
+        .data_directory(dir)
+        .visible(false)
+        .build()
+        .map_err(|_| "window")?;
+        let result = clear_profile(&view);
+        let _ = view.destroy();
+        result?;
+    }
+    cleared
 }
 
 #[tauri::command]
 pub async fn restore(app: tauri::AppHandle, state: State<'_, Login>) -> Reply<Option<String>> {
-    let Some(token) = crate::vault::load(&app)? else {
+    let Some(saved) = crate::vault::load(&app)? else {
         return Ok(None);
     };
+    let (browser, token) = saved_session(&saved);
     let jar = Arc::new(Jar::default());
     jar.add_cookie_str(
         &format!("SESSDATA={token}; Secure; Path=/; HttpOnly"),
@@ -306,7 +463,7 @@ pub async fn restore(app: tauri::AppHandle, state: State<'_, Login>) -> Reply<Op
     let client = with_jar(jar.clone())?;
     let user = data(client.get(NAV)).await;
     let mut guard = state.0.lock().unwrap();
-    if guard.is_some() || crate::vault::load(&app)?.as_ref() != Some(&token) {
+    if guard.is_some() || crate::vault::load(&app)?.as_ref() != Some(&saved) {
         return Err("cancelled");
     }
     let user = match user {
@@ -321,12 +478,25 @@ pub async fn restore(app: tauri::AppHandle, state: State<'_, Login>) -> Reply<Op
         id: "restored".into(),
         client,
         jar,
-        key: String::new(),
+        browser,
         created: Instant::now(),
         verified: true,
         mid: user["mid"].as_u64().unwrap(),
     });
     Ok(Some(name))
+}
+
+pub(crate) fn video_cover(value: &Value) -> Option<String> {
+    let mut pic = value
+        .as_str()
+        .unwrap_or("")
+        .replacen("http://", "https://", 1);
+    if pic.starts_with("//") {
+        pic.insert_str(0, "https:")
+    }
+    (0..=2)
+        .any(|i| pic.starts_with(&format!("https://i{i}.hdslb.com/bfs/")))
+        .then(|| format!("{pic}@480w_270h_1c.webp"))
 }
 
 pub(crate) fn videos(data: &Value) -> Reply<Vec<Value>> {
@@ -339,16 +509,7 @@ pub(crate) fn videos(data: &Value) -> Reply<Vec<Value>> {
             if !id.starts_with("BV") || title.is_empty() {
                 return None;
             }
-            let mut pic = v["pic"]
-                .as_str()
-                .unwrap_or("")
-                .replacen("http://", "https://", 1);
-            if pic.starts_with("//") {
-                pic.insert_str(0, "https:")
-            }
-            let cover = (0..=2)
-                .any(|i| pic.starts_with(&format!("https://i{i}.hdslb.com/bfs/")))
-                .then(|| format!("{pic}@480w_270h_1c.webp"));
+            let cover = video_cover(&v["pic"]);
             Some(serde_json::json!({
                 "id":id,"title":title,"cover":cover,
                 "author":v["owner"]["name"].as_str().unwrap_or("-"),

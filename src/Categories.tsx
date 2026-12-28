@@ -27,14 +27,14 @@ const extra:Channel[]=[
   ['life_joy','生活兴趣',Coffee],['life_experience','生活经验',Lightbulb]
 ]
 
-function createFeed(key:string){
+function createFeed(key:string,series:boolean){
   const feed={items:[] as Video[],page:0,slot:0,done:false}
   let batch=1
   let pending:Promise<void>|undefined
   async function ensure(count:number){
     while(!feed.done&&feed.items.length<count){
       if(!pending){
-        pending=invoke!<Video[]>('category',{key,page:batch}).then(list=>{
+        pending=invoke!<Video[]>(series?'seasons':'category',{key,page:batch}).then(list=>{
           const seen=new Set(feed.items.map(v=>v.id))
           const before=feed.items.length
           for(const v of list)if(!seen.has(v.id)){seen.add(v.id);feed.items.push(v)}
@@ -70,7 +70,7 @@ export default function Categories({memory,sidebar,known,back}:Props){
     if(target[3]==='more'){expand(true);focus(memory.extra);return}
     focus(i)
     memory.last=target[0]
-    if(!target[3]&&!memory.feeds.has(target[0]))memory.feeds.set(target[0],createFeed(target[0]))
+    if(target[3]!=='article'&&!memory.feeds.has(target[0]))memory.feeds.set(target[0],createFeed(target[0],target[3]==='series'))
     open(target)
   }
   useEffect(()=>{if(!entry)active.current?.focus()},[entry,index,more])
@@ -98,7 +98,7 @@ export default function Categories({memory,sidebar,known,back}:Props){
     {sidebar}
     <div>
       <div className="pager"><b>{more?'分类 › 更多':'全部分类'}</b>
-        <small>{options[index][3]==='series'?'片库 · 可搜索相关投稿':options[index][3]==='article'?'图文专栏':options[index][3]==='more'?'展开更多分类':'视频分区'}</small>
+        <small>{options[index][3]==='series'?'片库 · 选集观看':options[index][3]==='article'?'图文专栏':options[index][3]==='more'?'展开更多分类':'视频分区'}</small>
       </div>
       <div className="channels">{options.map(([id,title,Icon],i)=>
         <button key={id} ref={i===index?active:null} onClick={()=>choose(i)}>
@@ -113,6 +113,8 @@ export default function Categories({memory,sidebar,known,back}:Props){
 type DirectoryProps=Omit<Props,'memory'>&{entry:Channel,more:boolean,feed?:ReturnType<typeof createFeed>}
 function Directory({entry,more,feed,sidebar,known,back}:DirectoryProps){
   const [,name,,kind]=entry
+  const series=kind==='series'
+  const size=series?5:pageSize
   const [page,setPage]=useState(feed?.page||0)
   const [slot,select]=useState(feed?.slot||0)
   const [list,setList]=useState<Video[]>([])
@@ -138,10 +140,10 @@ function Directory({entry,more,feed,sidebar,known,back}:DirectoryProps){
     wait(true)
     notify('')
     try{
-      const start=target*pageSize
-      await feed.ensure(start+pageSize)
+      const start=target*size
+      await feed.ensure(start+size)
       if(serial.current!==id)return
-      const cards=feed.items.slice(start,start+pageSize)
+      const cards=feed.items.slice(start,start+size)
       if(!cards.length){
         if(list.length){notify('已到最后一页');end(true)}
         else{notify('分区暂时没有视频');retry(true)}
@@ -150,7 +152,7 @@ function Directory({entry,more,feed,sidebar,known,back}:DirectoryProps){
       feed.page=target
       setList(cards)
       setPage(target)
-      focus(target===page?Math.min(slot,cards.length-1):pageEntry(slot,cards.length,target>page))
+      focus(target===page?Math.min(slot,cards.length-1):series?(target>page?0:cards.length-1):pageEntry(slot,cards.length,target>page))
       top(false)
       end(feed.done&&start+cards.length>=feed.items.length)
     }catch(e){
@@ -168,11 +170,11 @@ function Directory({entry,more,feed,sidebar,known,back}:DirectoryProps){
     if(!feed||!list.length||last||detail)return
     let live=true
     const covers:HTMLImageElement[]=[]
-    feed.ensure((page+2)*pageSize).then(()=>{
+    feed.ensure((page+2)*size).then(()=>{
       if(!live)return
-      const start=(page+1)*pageSize
+      const start=(page+1)*size
       if(feed.done&&feed.items.length<=start)end(true)
-      for(const card of feed.items.slice(start,start+pageSize)){
+      for(const card of feed.items.slice(start,start+size)){
         if(!card.cover)continue
         const img=new Image()
         img.referrerPolicy='no-referrer'
@@ -214,9 +216,9 @@ function Directory({entry,more,feed,sidebar,known,back}:DirectoryProps){
         else if(k==='down')top(false)
         else pick(move(selected,enabled.length,k))
       }else if(k==='ok')show(true)
-      else if(k==='up'&&slot<4){top(true);pick(enabled.length-1)}
+      else if(k==='up'&&(series||slot<4)){top(true);pick(enabled.length-1)}
       else{
-        const n=gridMove(slot,list.length,k,4,true)
+        const n=gridMove(slot,list.length,k,series?5:4,true)
         if(n!==slot)focus(n)
         else if(k==='right')run('下一页')
         else if(k==='left')run('上一页')
@@ -228,7 +230,7 @@ function Directory({entry,more,feed,sidebar,known,back}:DirectoryProps){
   if(search)return <Browse mode="search" initialQuery={name} known={known} back={()=>find(false)}/>
   if(detail)return <Watch item={list[slot]} back={()=>show(false)}/>
   const explanation=kind==='article'?'专栏是图文内容，当前版本暂不支持阅读。':
-    kind==='series'?'本客户端暂未接入该片库和正片播放，可搜索相关普通投稿。':message
+    message
   return <section className="catalog">
     {sidebar}
     <div>
@@ -241,15 +243,12 @@ function Directory({entry,more,feed,sidebar,known,back}:DirectoryProps){
         <h2>{name}</h2><p>{busy?'正在加载分区视频…':explanation}</p>
         {busy?<button ref={active} onClick={back}>返回分类</button>:actions.map((t,i)=>
           <button key={t} ref={button===i?active:null} onClick={()=>run(t)}>{t}</button>)}
-      </article>:<div className="cards">{list.map((v,i)=>
+      </article>:<div className={series?"cards posters":"cards"}>{list.map((v,i)=>
         <button key={v.id} ref={!toolbar&&i===slot?active:null} onClick={()=>{if(!busy){focus(i);top(false);show(true)}}}>
-          <div className="cover">{v.cover&&<img src={v.cover} alt="" referrerPolicy="no-referrer" onError={e=>e.currentTarget.hidden=true}/>}<em>{clockTime(v.seconds)}</em></div>
-          <b>{v.title}</b><small>{v.author} · {v.views.toLocaleString()} 播放</small>
+          <div className="cover">{v.cover&&<img src={v.cover} alt="" referrerPolicy="no-referrer" onError={e=>e.currentTarget.hidden=true}/>}<em>{series?v.badge||name:clockTime(v.seconds)}</em></div>
+          <b>{v.title}</b><small>{series?v.author:v.author+" · "+v.views.toLocaleString()+" 播放"}</small>
         </button>)}</div>}
     </div>
     <footer>{list.length?'首行 ↑ 工具栏　　← → 边缘翻页　　OK 查看详情　　':''}返回分类</footer>
   </section>
 }
-
-
-

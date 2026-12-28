@@ -3,13 +3,13 @@ import {action,clockTime,gridMove,pageEntry,pageSize} from './core'
 import {invoke,type Video} from './library'
 import Watch from './Watch'
 
-export const feeds={recommend:'为你推荐',following:'关注动态',folders:'我的收藏'}
+export const feeds={recommend:'为你推荐',following:'关注动态',folders:'我的收藏',history:'历史记录'}
 type Mode=keyof typeof feeds
 type Folder={id:string,title:string,count:number}
 type Batch={items:Video[],folders:Folder[],next:string}
-type Props={mode:Mode,account:string,login:()=>void,back:()=>void}
+type Props={mode:Mode,account:string,login:()=>void,back:()=>void,returnLabel?:string}
 
-export default function Personal({mode,account,login,back}:Props){
+export default function Personal({mode,account,login,back,returnLabel='菜单'}:Props){
   const [folders,list]=useState<Folder[]>([])
   const [folder,enter]=useState<Folder>()
   const [items,setItems]=useState<Video[]>([])
@@ -31,6 +31,9 @@ export default function Personal({mode,account,login,back}:Props){
   const guest=!account||account==='待恢复'
   const title=folder?.title||feeds[mode]
 
+  function entryKey(v:Video|Folder){
+    return mode==='history'&&'historyCid' in v?v.id+':'+v.historyCid:v.id
+  }
   async function load(append=false){
     const id=++sequence.current
     wait(true)
@@ -40,7 +43,7 @@ export default function Personal({mode,account,login,back}:Props){
     try{
       const result=await invoke!<Batch>('personal',{kind:folder?'favorites':mode,cursor:append?cursor:'',folder:folder?.id||''})
       if(id!==sequence.current)return
-      const merged=Array.from(new Map([...(append?items:[]),...result.items].map(v=>[v.id,v])).values())
+      const merged=Array.from(new Map([...(append?items:[]),...result.items].map(v=>[entryKey(v),v])).values())
       if(directory)list(result.folders)
       else setItems(merged)
       setCursor(result.next)
@@ -50,7 +53,7 @@ export default function Personal({mode,account,login,back}:Props){
         select(pageEntry(slot,count-(page+1)*pageSize,true))
         setPage(page+1)
       }
-      if(!count)say(result.next?'本批没有可播放投稿':'暂无内容')
+      if(!count)say(result.next?'本批没有可播放视频':mode==='history'?'暂无观看历史':'暂无内容')
       else if(append&&count===items.length)say(result.next?'未找到新视频，继续向右加载':'已到最后一页')
     }catch(e){
       if(id!==sequence.current)return
@@ -141,18 +144,18 @@ export default function Personal({mode,account,login,back}:Props){
         <button disabled={busy||!more} onClick={()=>turn(1)}>下一页</button>
         <button disabled={busy} ref={toolbar?active:null} onClick={run}>{button}</button>
       </>}
-      <button onClick={leave}>{folder?'返回收藏夹':'返回菜单'}</button>
+      <button onClick={leave}>{folder?'返回收藏夹':'返回'+returnLabel}</button>
     </div>
     {empty?<article>
       <h2>{guest?'登录后查看'+title:busy?'正在加载…':note}</h2>
       {!busy&&<button ref={active} onClick={run}>{button}</button>}
-    </article>:<div className="cards">{visible.map((v,i)=><button key={v.id}
+    </article>:<div className="cards">{visible.map((v,i)=><button key={entryKey(v)}
       ref={!toolbar&&slot===i?active:null} onClick={()=>choose(i)}>
       {'count' in v?<div className="folder"><small>收藏夹　/　{v.count} 项</small><b>{v.title}</b></div>:<>
         <div className="cover">{v.cover&&<img src={v.cover} alt="" referrerPolicy="no-referrer" onError={e=>e.currentTarget.hidden=true}/>}<em>{clockTime(v.seconds)}</em></div>
-        <b>{v.title}</b><small>{v.author} · {v.views.toLocaleString()} 播放</small>
+        <b>{v.title}</b><small>{mode==='history'?[v.viewed?new Date(v.viewed*1000).toLocaleDateString('zh-CN'):'',v.badge].filter(Boolean).join(' · '):v.author+' · '+v.views.toLocaleString()+' 播放'}</small>
       </>}
     </button>)}</div>}
-    <footer>首行 ↑ 刷新　　← → 边缘翻页　　OK 确认　　返回{folder?'收藏夹':'菜单'}</footer>
+    <footer>首行 ↑ 刷新　　← → 边缘翻页　　OK 确认　　返回{folder?'收藏夹':returnLabel}</footer>
   </section>
 }

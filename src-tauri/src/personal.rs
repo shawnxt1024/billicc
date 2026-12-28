@@ -30,11 +30,89 @@ fn count(s: &Value) -> u64 {
     (num.parse::<f64>().unwrap_or(0.) * scale) as u64
 }
 
+fn history_query(cursor: &str) -> Result<Vec<(&'static str, &str)>, &'static str> {
+    let mut query = vec![("type", "archive"), ("ps", "24")];
+    if !cursor.is_empty() {
+        let mut parts = cursor.split(':');
+        let business = parts.next().ok_or("input")?;
+        let max = parts.next().ok_or("input")?;
+        let at = parts.next().ok_or("input")?;
+        if parts.next().is_some()
+            || !matches!(business, "archive" | "pgc")
+            || max.parse::<u64>().is_err()
+            || at.parse::<u64>().is_err()
+        {
+            return Err("input");
+        }
+        query.extend([("business", business), ("max", max), ("view_at", at)]);
+    }
+    Ok(query)
+}
+
+fn history(body: &Value, cursor: &str) -> Reply {
+    let list = body["list"].as_array().ok_or("format")?;
+    let items: Vec<_> = list
+        .iter()
+        .filter_map(|v| {
+            let h = &v["history"];
+            let (id, cid) = match h["business"].as_str()? {
+                "archive" => {
+                    let bv = h["bvid"].as_str()?;
+                    if !bv.starts_with("BV") || bv.len() <= 2 {
+                        return None;
+                    }
+                    (bv.to_owned(), h["cid"].as_u64()?.to_string())
+                }
+                "pgc" => {
+                    let ep = h["epid"].as_u64().filter(|n| *n > 0)?;
+                    (format!("ep{ep}"), format!("ep{ep}"))
+                }
+                _ => return None,
+            };
+            let title = v["title"].as_str()?.trim();
+            if title.is_empty() || title == "已失效视频" {
+                return None;
+            }
+            let seconds = count(&v["duration"]);
+            let progress = v["progress"].as_i64().unwrap_or(0);
+            let badge = if progress < 0 || (seconds > 0 && progress as u64 >= seconds) {
+                "已看完".to_string()
+            } else if progress == 0 {
+                "未看完".to_string()
+            } else {
+                format!("看到 {}:{:02}", progress / 60, progress % 60)
+            };
+            Some(
+                json!({"id":id,"historyCid":cid,"viewed":count(&v["view_at"]),"progress":progress.max(0),"badge":badge,
+            "title":title,"cover":crate::auth::video_cover(&v["cover"]),"seconds":seconds,
+            "author":v["author_name"].as_str().unwrap_or_default(),"views":0,
+            "description":v["show_title"].as_str().unwrap_or_default()}),
+            )
+        })
+        .collect();
+    let c = &body["cursor"];
+    let mut next = format!(
+        "{}:{}:{}",
+        c["business"].as_str().unwrap_or_default(),
+        count(&c["max"]),
+        count(&c["view_at"])
+    );
+    if list.is_empty()
+        || count(&c["view_at"]) == 0
+        || next == cursor
+        || history_query(&next).is_err()
+    {
+        next.clear()
+    }
+    Ok(json!({"items":items,"folders":[],"next":next}))
+}
+
 fn normalize(kind: &str, body: &Value, cursor: &str) -> Reply {
     let mut cards = Vec::new();
     let mut folders = Vec::new();
     let mut next = String::new();
     match kind {
+        "history" => return history(body, cursor),
         "recommend" => {
             let items = body["item"].as_array().ok_or("format")?;
             for item in items {
@@ -115,6 +193,9 @@ pub async fn personal(
     let (client, profile) = state.viewer()?;
     let mid = profile.strip_prefix("user-").ok_or("login")?;
     let request = match kind.as_str() {
+        "history" => client
+            .get("https://api.bilibili.com/x/web-interface/history/cursor")
+            .query(&history_query(&cursor)?),
         "recommend" => client
             .get("https://api.bilibili.com/x/web-interface/index/top/feed/rcmd")
             .query(&[("ps", 12), ("fresh_idx", page(&cursor)?)]),
@@ -149,6 +230,24 @@ pub async fn personal(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn history_preserves_episode_and_cursor_and_skips_nonvideos() {
+        let body = json!({"cursor":{"business":"archive","max":13,"view_at":12},"list":[
+            {"history":{"business":"archive","bvid":"BV123","cid":99},"title":"video","progress":71},
+            {"history":{"business":"pgc","oid":777,"epid":33},"title":"episode","progress":-1},
+            {"history":{"business":"live"},"title":"live"}
+        ]});
+        let out = history(&body, "").unwrap();
+        assert_eq!(out["items"].as_array().unwrap().len(), 2);
+        assert_eq!(out["items"][0]["historyCid"], "99");
+        assert_eq!(out["items"][0]["badge"], "看到 1:11");
+        assert_eq!(out["items"][1]["id"], "ep33");
+        assert_eq!(out["items"][1]["badge"], "已看完");
+        assert_eq!(out["next"], "archive:13:12");
+        assert_eq!(history(&body, "archive:13:12").unwrap()["next"], "");
+        assert!(history_query("archive:x:2").is_err());
+    }
     #[test]
     fn skips_non_video_recommendations() {
         let out=normalize("recommend",&json!({"item":[{"goto":"ad","bvid":"BV1","title":"ad"},{"goto":"av","bvid":"BV2","title":"test"}]}),"").unwrap();

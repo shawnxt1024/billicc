@@ -8,7 +8,9 @@
     "check": "tsc --noEmit",
     "build": "npm run check && vite build",
     "tauri": "tauri",
+    "release:windows": "tauri build --ci --features web-login --bundles nsis -- --locked",
     "test": "tsc src/core.ts --target es2022 --module esnext --skipLibCheck --outDir .test && node --test tests/core.test.mjs",
+    "test:display": "npm run build && node tests/display.cjs",
     "test:player": "npm run build && node --test tests/watch.test.cjs tests/browse.test.cjs tests/personal.test.cjs tests/categories.test.cjs",
     "dictionary": "node scripts/dictionary.mjs"
   },
@@ -21,6 +23,7 @@
     "@tauri-apps/cli": "2.11.4",
     "@types/react": "19.2.14",
     "@types/react-dom": "19.2.3",
+    "esbuild": "^0.28.2",
     "jsdom": "26.1.0",
     "pinyin-pro": "3.29.5",
     "typescript": "5.9.3",

@@ -1,12 +1,18 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #[cfg(feature = "web-login")]
+mod account;
+#[cfg(feature = "web-login")]
 mod auth;
 #[cfg(feature = "web-login")]
 mod category;
 #[cfg(feature = "web-login")]
+mod danmaku;
+#[cfg(feature = "web-login")]
 mod personal;
 #[cfg(feature = "web-login")]
 mod playback;
+#[cfg(feature = "web-login")]
+mod series;
 #[cfg(feature = "web-login")]
 mod vault;
 
@@ -20,6 +26,12 @@ fn web_enabled() -> bool {
     cfg!(feature = "web-login")
 }
 
+#[cfg(feature = "web-login")]
+#[tauri::command]
+fn login_on_launch() -> bool {
+    std::env::args_os().skip(1).any(|arg| arg == "--login")
+}
+
 fn main() {
     let app = tauri::Builder::default();
     #[cfg(feature = "web-login")]
@@ -28,6 +40,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             quit,
             web_enabled,
+            login_on_launch,
             auth::start,
             auth::poll,
             auth::cancel,
@@ -36,10 +49,18 @@ fn main() {
             auth::logout,
             auth::popular,
             category::category,
+            danmaku::danmaku,
+            series::seasons,
+            series::season_follows,
+            series::season,
+            series::episode_qr,
+            series::official_episode,
+            series::episode_stream,
             personal::personal,
             auth::search,
             auth::search_qr,
             auth::profile,
+            account::account_info,
             playback::parts,
             playback::stream
         ]);

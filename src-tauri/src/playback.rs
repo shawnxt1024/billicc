@@ -47,7 +47,7 @@ pub async fn parts(bvid: String, state: State<'_, Login>) -> Reply {
     Ok(detail)
 }
 
-fn parse_stream(info: &Value) -> Reply {
+pub(crate) fn parse_stream(info: &Value) -> Reply {
     if info["is_preview"] == 1
         || info["is_preview"] == true
         || info["is_drm"] == true
@@ -63,17 +63,20 @@ fn parse_stream(info: &Value) -> Reply {
     {
         return Err("unsupported");
     }
-    let url =
-        reqwest::Url::parse(segments[0]["url"].as_str().ok_or("format")?).map_err(|_| "format")?;
-    let host = url.host_str().ok_or("format")?;
-    if url.scheme() != "https"
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.port().is_some()
-        || !(host.ends_with(".bilivideo.com") || host.ends_with(".bilivideo.cn"))
-    {
-        return Err("unsupported");
-    }
+    // Primary and backup URLs must belong to the same authorized segment.
+    let url = std::iter::once(&segments[0]["url"])
+        .chain(segments[0]["backup_url"].as_array().into_iter().flatten())
+        .filter_map(|v| reqwest::Url::parse(v.as_str()?).ok())
+        .find(|url| {
+            url.scheme() == "https"
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.port().is_none()
+                && url.host_str().is_some_and(|host| {
+                    host.ends_with(".bilivideo.com") || host.ends_with(".bilivideo.cn")
+                })
+        })
+        .ok_or("unsupported")?;
     let quality = info["quality"].as_u64().ok_or("format")?;
     let mut choices = vec![quality];
     if let Some(values) = info["accept_quality"].as_array() {
