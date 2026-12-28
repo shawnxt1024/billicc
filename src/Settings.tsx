@@ -3,14 +3,35 @@ import {action,move,progressKey} from './core'
 import {invoke} from './library'
 import {preferences,settings,settingsKey} from './preferences'
 
+export function RemoteTest({back}:{back:()=>void}){
+  const [last,setLast]=useState('请按遥控器上的任意键')
+  useEffect(()=>{
+    function detect(e:KeyboardEvent){
+      if(e.altKey||e.ctrlKey||e.metaKey)return
+      const k=action(e.key,e.repeat)
+      if(e.key===' ')e.preventDefault()
+      if(k==='back'){back();return}
+      setLast((k==='ok'?'OK':e.key)+' · '+e.code+(e.repeat?'  连按':''))
+    }
+    window.addEventListener('keydown',detect)
+    return ()=>window.removeEventListener('keydown',detect)
+  },[back])
+  return <article><small>遥控器检测</small><h2>{last}</h2>
+    <p>按方向键或 OK 查看键值，按返回键结束检测</p>
+    <p>Esc ／ Backspace ／ BrowserBack</p>
+    <button autoFocus onClick={back}>返回</button>
+  </article>
+}
+
 export default function Settings({back}:{back:()=>void}){
+  const [testing,test]=useState(false)
   const [values,set]=useState(settings)
   const [row,focus]=useState(0)
   const [choice,pick]=useState<number|null>(null)
   const [notice,say]=useState('')
   const [busy,wait]=useState(false)
   const active=useRef<HTMLButtonElement>(null)
-  const options=[...preferences.map(p=>p.label),'清除本机播放进度','返回菜单']
+  const options=[...preferences.map(p=>p.label),'清除本机播放进度','遥控器检测','返回菜单']
   const entry=preferences[row]
   const choices=entry?entry.values:[0,1]
   function label(i:number){
@@ -44,10 +65,12 @@ export default function Settings({back}:{back:()=>void}){
     const p=preferences[i]
     focus(i)
     say('')
+    if(i===options.length-2){test(true);return}
     pick(p?p.values.findIndex(n=>n===values[p.key]):0)
   }
-  useEffect(()=>{active.current?.focus()},[row,choice,busy])
+  useEffect(()=>{active.current?.focus()},[row,choice,busy,testing])
   useEffect(()=>{
+    if(testing)return
     function handle(e:KeyboardEvent){
       if(e.altKey||e.ctrlKey||e.metaKey||busy)return
       const k=action(e.key,e.repeat)
@@ -59,6 +82,7 @@ export default function Settings({back}:{back:()=>void}){
     window.addEventListener('keydown',handle)
     return ()=>window.removeEventListener('keydown',handle)
   })
+  if(testing)return <RemoteTest back={()=>test(false)}/>
   return <section className="preferences">
     <h2>设置</h2>
     {options.map((title,i)=><button key={title} ref={row===i?active:null}

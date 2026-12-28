@@ -303,12 +303,38 @@ pub async fn official_episode(
     episode: String,
     tv: Option<Value>,
 ) -> Reply {
+    let url = official_url(&episode)?;
+    open_official(window, state, url, episode, tv).await
+}
+
+#[tauri::command]
+pub async fn official_video(
+    window: tauri::WebviewWindow,
+    state: State<'_, Login>,
+    bvid: String,
+    page: u32,
+    tv: Value,
+) -> Reply {
+    if !crate::playback::valid_id(&bvid) || !(1..=10000).contains(&page) || !tv.is_object() {
+        return Err("input");
+    }
+    let url = tauri::Url::parse(&format!("https://www.bilibili.com/video/{bvid}/?p={page}"))
+        .map_err(|_| "input")?;
+    open_official(window, state, url, bvid, Some(tv)).await
+}
+
+async fn open_official(
+    window: tauri::WebviewWindow,
+    state: State<'_, Login>,
+    url: tauri::Url,
+    episode: String,
+    tv: Option<Value>,
+) -> Reply {
     use tauri::{webview::NewWindowResponse, Manager, WebviewUrl, WebviewWindowBuilder};
     if window.label() != "main" {
         return Err("window");
     }
     let app = window.app_handle();
-    let url = official_url(&episode)?;
     if let Some(existing) = app.get_webview_window("official") {
         existing.destroy().map_err(|_| "window")?;
     }

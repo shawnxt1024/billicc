@@ -2,12 +2,12 @@ import Danmaku from './Danmaku'
 import SeasonDetail from './SeasonDetail'
 import {rates,settings} from './preferences'
 import React,{useEffect,useLayoutEffect,useRef,useState} from 'react'
-import {action,clockTime,move,progressKey,resumeAt,seek} from './core'
+import {limitDirectionRepeats,pageStep,action,clockTime,move,progressKey,resumeAt,seek} from './core'
 
 import {invoke,remember,type Video} from './library'
 export type Part={cid:string,name:string,duration:number,badge?:string,blocked?:string,mediaCid?:string}
 type Detail={profile:string,pages:Part[],video?:Video,webPlayback?:boolean}
-type Source={url:string,quality:number,choices:number[]}
+type Source={web1080?:boolean,url:string,quality:number,choices:number[]}
 const qualityName=(q:number)=>({16:'360P',32:'480P',64:'720P',80:'1080P'}[q]||String(q))
 const reason=(e:unknown)=>({
   preview:'平台仅提供试看，请返回详情扫码查看',drm:'本客户端不支持受保护的正片，请返回详情扫码查看',limited:'请求受限，请稍后再试',restricted:'当前账号或地区无播放权限',unsupported:'暂不支持此视频格式',expired:'登录过期，请重新登录',
@@ -26,7 +26,7 @@ function write(key:string,value:string|null){
 function useRemote(press:(key:string)=>void,capture=false){
   useLayoutEffect(()=>{
     function handle(e:KeyboardEvent){
-      if(e.ctrlKey||e.altKey||e.metaKey)return
+      if(e.ctrlKey||e.altKey||e.metaKey||e.isComposing)return
       const k=action(e.key,e.repeat)
       if(capture&&(k||['Enter','Escape','BrowserBack','Backspace'].includes(e.key)))e.stopImmediatePropagation()
       if(k){e.preventDefault();press(k)}
@@ -75,6 +75,15 @@ export default function Watch({item,back}:{item:Video,back:()=>void}){
       if(detail){setIndex(move(index,detail.pages.length,k));focus(0)}
     }else focus(move(cursor,labels.length,k))
   })
+  useEffect(()=>{
+    if(series||start!==null||!detail)return
+    function flip(e:KeyboardEvent){
+      const delta=pageStep(e)
+      if(delta&&detail?.pages[index+delta]){setIndex(index+delta);focus(0)}
+    }
+    window.addEventListener('keydown',flip)
+    return ()=>window.removeEventListener('keydown',flip)
+  },[series,start,detail,index])
   if(start!==null&&detail&&part)return <Player key={part.cid} item={detail.video||item} detail={detail} preferPlatform={platformPreferred}
     index={index} start={start} leave={()=>{play(null);focus(0)}} change={i=>{
       const p=detail.pages[i]
@@ -93,14 +102,14 @@ export default function Watch({item,back}:{item:Video,back:()=>void}){
       {detail.pages.length>1&&<button disabled={index===detail.pages.length-1} onClick={()=>{setIndex(index+1);focus(0)}}>下一 P</button>}
     </div>:<p role="status">{error||'正在获取详情…'}</p>}
     {labels.map((label,i)=><button key={i} ref={cursor===i?button:null} onClick={()=>choose(i)}>{label}</button>)}
-    <footer>↑ ↓ 切换分 P　　← → 选择操作　　OK 确认　　返回键回到列表</footer>
+    <footer>↑ ↓ 或 PgUp / PgDn 切换分 P　　← → 选择操作　　OK 确认　　返回键回到列表</footer>
   </article>
 }
 
 export type PlatformMedia={
   comments:boolean,setComments:(enabled:boolean)=>boolean,
   element:HTMLVideoElement,prefs:ReturnType<typeof settings>,
-  qualities:()=>Source,select:(quality:number)=>void,
+  paused?:boolean,qualities:()=>Source,select:(quality:number)=>void,
   label:(quality:number)=>string
 }
 type PlayerProps={platform?:PlatformMedia,preferPlatform?:{current:boolean},item:Video,detail:Detail,index:number,start:number,leave:()=>void,change:(i:number)=>void}
@@ -118,6 +127,8 @@ export function Player({platform,preferPlatform,item,detail,index,start,leave,ch
   const [waiting,wait]=useState(true)
   const [paused,pause]=useState(true)
   const [ended,finish]=useState(false)
+  const [returning,chooseReturn]=useState(false)
+  useLayoutEffect(()=>platform?limitDirectionRepeats():undefined,[platform])
   const [pos,update]=useState(start)
   const [duration,length]=useState(part.duration)
   const [comments,setComments]=useState(()=>platform?.comments??(read('bilicc.danmaku')==='on'))
@@ -149,23 +160,44 @@ export function Player({platform,preferPlatform,item,detail,index,start,leave,ch
     leave()
   }
   const opening=useRef(false)
-  async function official(){
+  async function official(fallback?:Source){
     if(opening.current)return
     opening.current=true
     const id=++sequence.current
+    const native=video.current
+    if(fallback&&ready.current&&native){
+      target.current=native.currentTime
+      autoplay.current=!native.paused
+      save(native)
+      native.pause()
+    }
+    function restoreMP4(){
+      if(!fallback)return
+      ready.current=false
+      previous.current=null
+      wait(true)
+      setSource({...fallback,web1080:false,choices:fallback.choices.filter(q=>q!==80)})
+      say('高清加载失败，已切回 '+qualityName(fallback.quality))
+    }
     wait(false)
     loading(true)
     fail('')
     try{
-      const result=await invoke!<{time:number,duration:number,next:number,dm?:number}|null>('official_episode',{
-        episode:part.cid,tv:{index,comments,step:prefs.step,volume,rate,duration:part.duration,
+      const result=await invoke!<{time:number,duration:number,next:number,dm?:number}|null>(fallback?'official_video':'official_episode',{
+        ...(fallback?{bvid:item.id,page:index+1}:{episode:part.cid}),tv:{index,comments,step:prefs.step,volume,rate,duration:part.duration,
+          paused:fallback&&!autoplay.current,
           start:ready.current?video.current?.currentTime:start,title:item.title,parts:detail.pages.map(p=>({name:p.name,blocked:!!p.blocked})),
         }
       })
       if(id!==sequence.current)return
+      if(fallback&&result?.next===-2){
+        if(result.time>0&&result.time<part.duration)target.current=result.time
+        restoreMP4()
+        return
+      }
       if(result?.dm===0||result?.dm===1)write('bilicc.danmaku',result.dm?'on':'off')
       if(result&&result.duration>0&&result.duration<86400&&result.time>=0&&result.time<=result.duration){
-        if(preferPlatform)preferPlatform.current=true
+        if(series&&preferPlatform)preferPlatform.current=true
         ready.current=false
         const t=resumeAt(result.time,result.duration)
         write(progressKey(detail.profile,item.id,'last'),part.cid)
@@ -178,12 +210,14 @@ export function Player({platform,preferPlatform,item,detail,index,start,leave,ch
       }
       close()
     }catch(e){
+      if(id===sequence.current&&fallback){restoreMP4();return}
       if(id===sequence.current)fail(e==='expired'?'网页登录状态已变更，请在我的账号中重新登录':'官方播放页打开失败，请返回详情扫码观看')
     }finally{opening.current=false;if(id===sequence.current)loading(false)}
   }
   async function load(q:number){
     if(platform){platform.select(q);return}
     if(opening.current)return
+    if(!series&&q===80&&source?.web1080&&!error){void official(source);return}
     const id=++sequence.current
     loading(true)
     say('')
@@ -193,6 +227,7 @@ export function Player({platform,preferPlatform,item,detail,index,start,leave,ch
       const next=series?await invoke!<Source>('episode_stream',{sid:item.id,episode:part.cid,quality:q})
         :await invoke!<Source>('stream',{bvid:item.id,cid:part.cid,quality:q})
       if(id!==sequence.current)return
+      if(!series&&q===80&&next.web1080){await official(next);return}
       if(series&&preferPlatform?.current){void official();return}
       const v=video.current
       if(v&&ready.current){
@@ -240,7 +275,8 @@ export function Player({platform,preferPlatform,item,detail,index,start,leave,ch
       v.muted=prefs.volume===0
       v.playbackRate=prefs.rate
       v.currentTime=seek(start,0,v.duration)
-      void v.play().catch(()=>say('按确认播放'))
+      if(platform.paused){v.pause();pause(true)}
+      else void v.play().catch(()=>say('按确认播放'))
       const timer=window.setInterval(refresh,1500)
       return ()=>{
         window.clearInterval(timer)
@@ -266,8 +302,20 @@ export function Player({platform,preferPlatform,item,detail,index,start,leave,ch
     show(null)
   }
   useEffect(()=>{
+    function suspend(){
+      if(document.visibilityState!=='hidden')return
+      show(null)
+      save()
+    }
+    document.addEventListener('visibilitychange',suspend)
+    return ()=>document.removeEventListener('visibilitychange',suspend)
+  },[])
+  useEffect(()=>{
     if(preview===null)return
-    const timer=window.setTimeout(()=>jump(preview),300)
+    const timer=window.setTimeout(()=>{
+      if(document.visibilityState==='hidden')show(null)
+      else jump(preview)
+    },300)
     return ()=>window.clearTimeout(timer)
   },[preview])
   useEffect(()=>{
@@ -275,12 +323,15 @@ export function Player({platform,preferPlatform,item,detail,index,start,leave,ch
     const timer=window.setTimeout(()=>focus(-1),5000)
     return ()=>window.clearTimeout(timer)
   },[menu,adjust,paused,busy])
-  useEffect(()=>{selected.current?.focus()},[menu,error,ended,adjust])
   useEffect(()=>{
-    if(!series||!ended||!detail.pages[index+1]||detail.pages[index+1].blocked)return
+    if(!ended&&!error)chooseReturn(false)
+    selected.current?.focus()
+  },[menu,error,ended,adjust,returning])
+  useEffect(()=>{
+    if(returning||!series||!ended||!detail.pages[index+1]||detail.pages[index+1].blocked)return
     const timer=window.setTimeout(()=>change(index+1),5000)
     return ()=>window.clearTimeout(timer)
-  },[series,ended,index,detail])
+  },[series,ended,index,detail,returning])
   function toggle(){
     const v=video.current
     if(!v||busy)return
@@ -323,6 +374,12 @@ export function Player({platform,preferPlatform,item,detail,index,start,leave,ch
     }
   }
   useRemote(k=>{
+    if(ended||error){
+      if(k==='back'||(k==='ok'&&returning))close()
+      else if(!busy&&k==='ok')toggle()
+      else if(k==='left'||k==='right'||k==='up'||k==='down')chooseReturn(k==='right'||k==='down')
+      return
+    }
     if(k==='back'){
       if(preview!==null)show(null)
       else if(adjust)setAdjust(false)
@@ -332,7 +389,6 @@ export function Player({platform,preferPlatform,item,detail,index,start,leave,ch
     }
     if(busy)return
     say('')
-    if(error||ended){if(k==='ok')toggle();return}
     if(!source)return
     if(adjust){
       if(k==='ok'){commit();return}
@@ -348,13 +404,19 @@ export function Player({platform,preferPlatform,item,detail,index,start,leave,ch
     else if(ready.current)show(seek(preview??pos,k==='right'?prefs.step:-prefs.step,duration))
   },!!platform)
   useEffect(()=>{
-    if(!series)return
     function skip(e:KeyboardEvent){
-      if(e.altKey||e.ctrlKey||e.metaKey||!['PageUp','PageDown'].includes(e.key))return
+      if(e.altKey||e.ctrlKey||e.metaKey||e.isComposing)return
+      const media=e.key===' '||e.key==='MediaPlayPause'
+      if(!media&&e.key!=='PageUp'&&e.key!=='PageDown')return
       e.stopImmediatePropagation()
       e.preventDefault()
-      const next=index+(e.key==='PageUp'?-1:1)
-      if(!e.repeat&&detail.pages[next]&&!detail.pages[next].blocked)change(next)
+      if(e.repeat||busy||opening.current)return
+      if(media){
+        if(!ended&&!error&&source){show(null);toggle()}
+        return
+      }
+      const next=index+pageStep(e)
+      if(detail.pages[next]&&!detail.pages[next].blocked)change(next)
     }
     window.addEventListener('keydown',skip,true)
     return ()=>window.removeEventListener('keydown',skip,true)
@@ -404,9 +466,9 @@ export function Player({platform,preferPlatform,item,detail,index,start,leave,ch
     {visible&&<div className="hud">
       <b>{partLabel(index)}　{item.title}　{series?part.name:null}</b>
       <progress max={duration||1} value={display}/>
-      <small>{clockTime(display)} / {clockTime(duration)}　 {error||message||(busy?'正在获取播放地址…':waiting?'缓冲中…':ended?(series&&detail.pages[index+1]&&!detail.pages[index+1].blocked?'播放结束，5 秒后播放下一集':'播放结束'):paused?'已暂停':'播放中')}</small>
-      {error||ended?<div><button ref={selected} onClick={toggle}>{error?'重试':index+1<detail.pages.length&&!detail.pages[index+1].blocked?(series?'下一集':'下一 P'):'重播'}</button>
-        <button onClick={close}>返回详情</button></div>
+      <small>{clockTime(display)} / {clockTime(duration)}　 {error||message||(busy?'正在获取播放地址…':waiting?'缓冲中…':ended?(!returning&&series&&detail.pages[index+1]&&!detail.pages[index+1].blocked?'播放结束，5 秒后播放下一集':'播放结束'):paused?'已暂停':'播放中')}</small>
+      {error||ended?<div><button ref={returning?null:selected} onClick={toggle}>{error?'重试':index+1<detail.pages.length&&!detail.pages[index+1].blocked?(series?'下一集':'下一 P'):'重播'}</button>
+        <button ref={returning?selected:null} onClick={close}>返回详情</button></div>
       :adjust?<p>{adjustment}　　方向键调整　 OK 应用　 返回取消</p>
       :menu>=0?<div>{labels.map((label,i)=><button key={i} ref={i===menu?selected:null} onClick={()=>activate(i)}>{label}</button>)}</div>
       :<p>{preview!==null?'松开定位　返回取消':'OK 播放或暂停　　← → 跳转 '+prefs.step+' 秒　　↑ ↓ 控制栏　　返回详情'}</p>}

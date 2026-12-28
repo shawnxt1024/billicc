@@ -22,6 +22,7 @@ async function setup(t,load=batch,series=false,login=false){
       case 'poll':calls.push({cmd,args});return login==='cancel'?[1,null]:[0,'测试用户']
       case 'cancel':return
       case 'remember':calls.push({cmd});return
+      case 'personal':return {items:batch('recommend',1).slice(0,8),next:''}
       case 'popular':return batch('popular',1).slice(0,8)
       case 'category':calls.push(args);return load(args.key,args.page)
       case 'seasons':return series&&args.page===1?batch('ss',1).slice(0,10).map(v=>({...v,id:v.title})):[]
@@ -44,7 +45,7 @@ async function setup(t,load=batch,series=false,login=false){
   }
   w.eval(fs.readFileSync('dist/assets/'+fs.readdirSync('dist/assets').find(f=>f.endsWith('.js')),'utf8'))
   await wait(230)
-  await key(back,down,right)
+  await key(back,down,down,right)
   focus('番剧')
   return {d,key,focus,calls}
 }
@@ -150,9 +151,9 @@ test('failed episode media opens the same official episode once',async t=>{
 })
 
 const tvBundle=require("../scripts/tv.cjs")()
-async function tvFixture(t,duration=180){
+async function tvFixture(t,duration=180,ordinary=false){
   const dom=new JSDOM('<header class="bili-header"></header><div class="bpx-player-container"><div class="bpx-player-video-area"><div class="bpx-player-video-wrap"><video></video></div></div><div class="bpx-player-dm-switch"><input class="bui-danmaku-switch-input" type="checkbox"></div><div class="bpx-player-ctrl-quality"><button data-value="64">720P</button></div></div>',{
-    url:'https://www.bilibili.com/bangumi/play/ep1',runScripts:'outside-only'
+    url:ordinary?'https://www.bilibili.com/video/BV1234567890/?p=2':'https://www.bilibili.com/bangumi/play/ep1',runScripts:'outside-only'
   })
   const w=dom.window,v=w.document.querySelector('video'),exits=[]
   t.after(()=>w.close())
@@ -161,10 +162,12 @@ async function tvFixture(t,duration=180){
   v.pause=()=>{}
 
   let timer
+  const cancel=w.clearTimeout.bind(w)
+  w.clearTimeout=id=>{if(id===5678)timer=undefined;else cancel(id)}
   const later=w.setTimeout.bind(w)
   w.setTimeout=(fn,ms,...args)=>ms===5000?(timer=fn,5678):later(fn,ms,...args)
   w.mountTV=w.eval(tvBundle+';mountTV')
-  w.mountTV({episode:'ep1',duration,start:35,index:1,parts:[1,2,3].map(i=>({name:'episode'+i})),step:10,volume:50,rate:1,title:'test'},'',(...args)=>exits.push(args))
+  w.mountTV({episode:ordinary?'BV1234567890':'ep1',duration,start:35,index:1,parts:[1,2,3].map(i=>({name:'episode'+i})),step:10,volume:50,rate:1,title:'test'},'',(...args)=>exits.push(args))
   await wait(420)
   return {v,exits,advance(){timer?.()},async press(...keys){
     for(const key of keys){
@@ -258,4 +261,44 @@ test('TV controller switches the built-in comment layer without leaving playback
   assert.equal(player.dataset.comments,'off')
   assert(!player.querySelector('input').checked)
   assert.equal(exits.length,0)
+})
+
+test('official upload selects 1080P for the requested part and returns progress',async t=>{
+  const {v,press,exits}=await tvFixture(t,180,true)
+  const d=v.ownerDocument
+  const hd=d.createElement('button')
+  hd.dataset.value='80'
+  let selected=0
+  hd.onclick=()=>selected++
+  d.querySelector('.bpx-player-ctrl-quality').append(hd)
+  await wait(520)
+  assert.equal(selected,1)
+  assert.equal(v.currentTime,35)
+  v.currentTime=71
+  await press(back)
+  assert.deepEqual(exits,[[71,180,-1]])
+})
+
+test('category paging keys and episode page keys stay in their grids',async t=>{
+  const {key,focus}=await setup(t,batch,true)
+  await key(ok,'PageDown')
+  focus('ss5')
+  await key('PageUp')
+  focus('ss4')
+  await key(ok,down,'PageDown')
+  focus('集数11')
+  await key('PageUp')
+  focus('集数1')
+})
+
+test('choosing return on the end screen cancels auto advance',async t=>{
+  const {v,press,advance,exits}=await tvFixture(t)
+  v.currentTime=180
+  v.dispatchEvent(new v.ownerDocument.defaultView.Event('ended'))
+  await wait(45)
+  await press(right)
+  advance()
+  assert.equal(exits.length,0)
+  await press(ok)
+  assert.deepEqual(exits,[[180,180,-1]])
 })

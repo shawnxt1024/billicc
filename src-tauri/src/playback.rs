@@ -4,7 +4,7 @@ use tauri::State;
 
 type Reply = Result<Value, &'static str>;
 
-fn valid_id(id: &str) -> bool {
+pub(crate) fn valid_id(id: &str) -> bool {
     id.len() == 12 && id.starts_with("BV") && id.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
@@ -112,9 +112,53 @@ async fn resolve(client: reqwest::Client, bvid: &str, cid: &str, quality: u32) -
     parse_stream(&info)
 }
 
+fn offers_1080(info: &Value) -> bool {
+    if [&info["is_preview"], &info["is_drm"]]
+        .into_iter()
+        .any(|v| v == true || v == 1)
+    {
+        return false;
+    }
+    let dash = &info["dash"];
+    dash["video"]
+        .as_array()
+        .is_some_and(|tracks| tracks.iter().any(|t| t["id"] == 80))
+        && dash["audio"]
+            .as_array()
+            .is_some_and(|tracks| !tracks.is_empty())
+}
+
 #[tauri::command]
 pub async fn stream(bvid: String, cid: String, quality: u32, state: State<'_, Login>) -> Reply {
-    resolve(state.viewer()?.0, &bvid, &cid, quality).await
+    let (client, profile) = state.viewer()?;
+    let mut source = resolve(client.clone(), &bvid, &cid, quality).await?;
+    // Only offer a web-player upgrade when the current viewer has an actual 1080P track.
+    if source["quality"].as_u64().unwrap_or(0) < 80 && profile != "guest" {
+        let manifest = data(
+            client
+                .get("https://api.bilibili.com/x/player/playurl")
+                .query(&[
+                    ("bvid", bvid.as_str()),
+                    ("cid", cid.as_str()),
+                    ("qn", "80"),
+                    ("fnval", "16"),
+                ])
+                .timeout(std::time::Duration::from_secs(3)),
+        )
+        .await;
+        if manifest.as_ref().is_ok_and(offers_1080) {
+            source["web1080"] = json!(true);
+            if let Some(choices) = source["choices"].as_array_mut() {
+                if !choices.contains(&json!(80)) {
+                    choices.push(json!(80))
+                }
+            }
+        }
+    }
+    if state.viewer()?.1 != profile {
+        return Err("expired");
+    }
+    Ok(source)
 }
 
 #[cfg(test)]
@@ -130,6 +174,20 @@ mod tests {
         info["is_preview"] = json!(1);
         assert_eq!(parse_stream(&info), Err("restricted"));
     }
+    #[test]
+    fn requires_playable_tracks_for_1080() {
+        let mut info =
+            json!({"accept_quality":[80],"dash":{"video":[{"id":64}],"audio":[{"id":30280}]}});
+        assert!(!offers_1080(&info));
+        info["dash"]["video"][0]["id"] = json!(80);
+        assert!(offers_1080(&info));
+        info["is_drm"] = json!(true);
+        assert!(!offers_1080(&info));
+        info["is_drm"] = json!(false);
+        info["is_preview"] = json!(1);
+        assert!(!offers_1080(&info));
+    }
+
     #[test]
     fn separates_parts_and_blocks_paid_content() {
         let mut info = json!({"pages":[{"cid":100},{"cid":200}]});

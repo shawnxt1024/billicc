@@ -1,9 +1,9 @@
 import React,{useEffect,useRef,useState} from 'react'
-import {action,clockTime,gridMove,pageEntry,pageSize} from './core'
+import {pageStep,action,clockTime,gridMove,pageEntry,pageSize} from './core'
 import {invoke,type Video} from './library'
 import Watch from './Watch'
 
-export const feeds={recommend:'为你推荐',following:'关注动态',folders:'我的收藏',history:'历史记录'}
+export const feeds={following:'关注动态',folders:'我的收藏',history:'历史记录'}
 type Mode=keyof typeof feeds
 type Folder={id:string,title:string,count:number}
 type Batch={items:Video[],folders:Folder[],next:string}
@@ -115,9 +115,11 @@ export default function Personal({mode,account,login,back,returnLabel='菜单'}:
     if(detail)return
     function press(e:KeyboardEvent){
       if(e.altKey||e.ctrlKey||e.metaKey)return
+      const delta=pageStep(e)
+      if(delta){if(!empty)turn(delta);return}
       const k=action(e.key,e.repeat)
       if(!k)return
-      if(k==='back'){leave();return}
+      if(k==='back'){if(toolbar)top(false);else leave();return}
       if(busy)return
       if(empty||toolbar){
         if(k==='ok')run()
@@ -126,7 +128,7 @@ export default function Personal({mode,account,login,back,returnLabel='菜单'}:
       }
       if(k==='ok'){choose(slot);return}
       if(k==='up'&&slot<4){top(true);return}
-      const i=gridMove(slot,visible.length,k)
+      const i=gridMove(slot,visible.length,k,4,true)
       if(i!==slot)select(i)
       else if(k==='left')turn(-1)
       else if(k==='right')turn(1)
@@ -156,6 +158,6 @@ export default function Personal({mode,account,login,back,returnLabel='菜单'}:
         <b>{v.title}</b><small>{mode==='history'?[v.viewed?new Date(v.viewed*1000).toLocaleDateString('zh-CN'):'',v.badge].filter(Boolean).join(' · '):v.author+' · '+v.views.toLocaleString()+' 播放'}</small>
       </>}
     </button>)}</div>}
-    <footer>首行 ↑ 刷新　　← → 边缘翻页　　OK 确认　　返回{folder?'收藏夹':returnLabel}</footer>
+    <footer>{toolbar?'OK 刷新　　↓ 或返回回到列表':<>首行 ↑ 工具栏　　← → 边缘翻页　　OK 确认　　返回{folder?'收藏夹':returnLabel}</>}</footer>
   </section>
 }

@@ -191,7 +191,9 @@ pub async fn personal(
         return Err("input");
     }
     let (client, profile) = state.viewer()?;
-    let mid = profile.strip_prefix("user-").ok_or("login")?;
+    if kind != "recommend" && !profile.starts_with("user-") {
+        return Err("login");
+    }
     let request = match kind.as_str() {
         "history" => client
             .get("https://api.bilibili.com/x/web-interface/history/cursor")
@@ -204,7 +206,10 @@ pub async fn personal(
             .query(&[("type", "video"), ("offset", cursor.as_str())]),
         "folders" => client
             .get("https://api.bilibili.com/x/v3/fav/folder/created/list-all")
-            .query(&[("up_mid", mid), ("type", "2")]),
+            .query(&[
+                ("up_mid", profile.strip_prefix("user-").ok_or("login")?),
+                ("type", "2"),
+            ]),
         "favorites" => {
             if !folder.parse::<u64>().is_ok_and(|n| n > 0) {
                 return Err("input");

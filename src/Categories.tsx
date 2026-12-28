@@ -5,7 +5,7 @@ import {
   Trophy,PawPrint,Video as VideoIcon,LayoutGrid,NotebookText,Paintbrush,Bot,House,Tent,Dumbbell,
   Scissors,Plane,Wheat,Baby,HeartPulse,Heart,Coffee,Lightbulb,Check,type LucideIcon
 } from 'lucide-react'
-import {action,clockTime,gridMove,move,pageEntry,pageSize} from './core'
+import {pageStep,action,clockTime,gridMove,move,pageEntry,pageSize} from './core'
 import {invoke,type Video} from './library'
 import Watch from './Watch'
 import Browse from './Browse'
@@ -200,6 +200,8 @@ function Directory({entry,more,feed,sidebar,known,back}:DirectoryProps){
     if(detail||search)return
     function press(e:KeyboardEvent){
       if(e.ctrlKey||e.altKey||e.metaKey)return
+      const delta=pageStep(e)
+      if(delta){if(list.length)run(delta>0?'下一页':'上一页');return}
       const k=action(e.key,e.repeat)
       if(!k)return
       if(k==='back'){
@@ -207,7 +209,7 @@ function Directory({entry,more,feed,sidebar,known,back}:DirectoryProps){
         back()
         return
       }
-      if(busy)return
+      if(busy){if(!list.length&&k==='ok')back();return}
       if(!list.length){
         if(k==='ok')run(actions[button])
         else pick(move(button,actions.length,k))

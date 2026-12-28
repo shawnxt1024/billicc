@@ -1,13 +1,13 @@
 import React, {useEffect, useRef, useState} from 'react'
 import {createRoot} from 'react-dom/client'
-import {action, keys, move, status} from './core'
+import {action, keys, limitDirectionRepeats, move, status} from './core'
 import './style.css'
 import Personal,{feeds} from './Personal'
 import SeasonFollows from './SeasonFollows'
 import {Radio,Star,History,Tv} from 'lucide-react'
+import {RemoteTest} from './Settings'
 import Account from './Account'
 import Home,{createCatalog} from './Home'
-import {createRegions} from './Categories'
 
 type Invoke = <T>(cmd:string,args?:object)=>Promise<T>
 const invoke = (window as Window & {__TAURI__?:{core:{invoke:Invoke}}}).__TAURI__?.core.invoke
@@ -20,18 +20,51 @@ const messages = {
 type Phase = keyof typeof messages
 
 function App() {
+  useEffect(()=>{
+    let last=document.activeElement
+    function rememberFocus(e:FocusEvent){
+      if(e.target instanceof HTMLElement&&e.target!==document.body)last=e.target
+    }
+    function restoreFocus(){
+      if(document.visibilityState==='hidden'||document.activeElement!==document.body)return
+      if(last instanceof HTMLElement&&last.isConnected&&!last.matches(':disabled'))last.focus({preventScroll:true})
+    }
+    document.addEventListener('focusin',rememberFocus)
+    document.addEventListener('visibilitychange',restoreFocus)
+    window.addEventListener('focus',restoreFocus)
+    return ()=>{
+      document.removeEventListener('focusin',rememberFocus)
+      document.removeEventListener('visibilitychange',restoreFocus)
+      window.removeEventListener('focus',restoreFocus)
+    }
+  },[])
+  useEffect(limitDirectionRepeats,[])
+  useEffect(()=>{
+    let tabbed=false
+    function activateTab(e:KeyboardEvent){
+      if(e.ctrlKey||e.altKey||e.metaKey||e.isComposing)return
+      if(e.key==='Tab'){tabbed=true;return}
+      if(tabbed&&e.key==='Enter'&&e.target instanceof HTMLButtonElement&&e.target===document.activeElement){
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        if(!e.repeat)e.target.click()
+      }
+      if(Object.hasOwn(keys,e.key))tabbed=false
+    }
+    window.addEventListener('keydown',activateTab,true)
+    return ()=>window.removeEventListener('keydown',activateTab,true)
+  },[])
   const [page,go] = useState('home')
-  const [catalog]=useState(()=>createCatalog(page=>invoke!('popular',{page})))
   const [index,focus] = useState(0)
-  const [last,setLast] = useState('请按遥控器上的任意键')
   const [phase,setPhase] = useState<Phase>('loading')
   const [nickname,setNickname] = useState('')
-  useEffect(()=>{catalog.regions=createRegions()},[nickname,catalog])
+  const catalog=React.useMemo(()=>createCatalog(),[nickname])
   const [real,setReal] = useState(false)
   const [saved,setSaved]=useState(false)
   const [offline,setOffline]=useState(false)
   const [busy,setBusy]=useState(!!invoke)
   const [shortcut,visit]=useState<typeof links[number][0]>()
+  const lastLink=useRef(0)
   const [link,highlight]=useState<number|null>(0)
   const [choice,pick]=useState(0)
   async function restore(initial=false){
@@ -56,7 +89,14 @@ function App() {
     }).catch(()=>{setNotice('桌面服务不可用');setBusy(false)})
   },[])
   const options=['返回首页',...(offline?['重试恢复']:saved?[]:['记住登录']),'退出登录']
-  async function account(i:number){
+  async function account(i:number,confirmed=false){
+    if(options[i]==='退出登录'&&!confirmed){
+      pick(i)
+      highlight(null)
+      setExit(false)
+      go('signout')
+      return
+    }
     if(i===0){go('home');return}
     if(options[i]==='重试恢复'){pick(0);await restore();go('home');return}
     setBusy(true)
@@ -143,7 +183,6 @@ function App() {
     setNotice('')
     setExit(false)
     if(i===0 && (nickname||offline)){highlight(offline?null:0);pick(0);go('account');return}
-    if (i===1) setLast('请按遥控器上的任意键')
     go(['login','keys','quit'][i])
   }
   function confirmLogin() {
@@ -152,7 +191,16 @@ function App() {
     else if (!real && phase==='scanned') setPhase('verified')
     else go('home')
   }
+  function dismiss(){
+    setExit(false)
+    go(page==='signout'?'account':'home')
+  }
   function quit() {
+    if(page==='signout'){
+      if(exit){setExit(false);go('account');void account(choice,true)}
+      else dismiss()
+      return
+    }
     if (exit && invoke) void invoke('quit').catch(()=>setNotice('关闭窗口失败'))
     else {
       if (exit) setNotice('浏览器预览请关闭标签页')
@@ -162,7 +210,6 @@ function App() {
   useEffect(()=>{
     function onKey(e:KeyboardEvent) {
       if (e.altKey||e.ctrlKey||e.metaKey) return
-      if (page==='keys') setLast(e.key+'  ·  '+e.code+(e.repeat?'  连按':''))
       if (!Object.hasOwn(keys,e.key)) return
       e.preventDefault()
       if(shortcut || busy || (real && page==='home'))return
@@ -170,23 +217,23 @@ function App() {
       if (!k) return
       if (k==='back') {
         setExit(false)
-        go(page==='home'?'quit':'home')
+        if(page==='home')go('quit')
+        else dismiss()
       } else if (page==='home') {
         if (k==='ok') open(index)
         else focus(i=>move(i,labels.length,k))
       } else if(page==='account'){
         if(link!==null){
           if(k==='ok')visit(links[link][0])
-          else if(k==='down'){pick(0);highlight(null)}
+          else if(k==='down'){lastLink.current=link;pick(0);highlight(null)}
           else if(k!=='up')highlight(move(link,links.length,k))
-        }else if(k==='up'&&!offline)highlight(0)
+        }else if(k==='up'&&!offline)highlight(lastLink.current)
         else if(k==='ok')void account(choice)
         else pick(move(choice,options.length,k))
-      } else if (page==='quit') {
+      } else if (page==='quit'||page==='signout') {
         if (k==='ok') quit()
         else setExit(k==='right'||k==='down')
       } else if (page==='login' && k==='ok') confirmLogin()
-      else if (page==='keys' && k==='ok') setLast('OK · '+e.code)
     }
     window.addEventListener('keydown',onKey)
     return ()=>window.removeEventListener('keydown',onKey)
@@ -215,9 +262,7 @@ function App() {
         className={index===i?'selected':''} onClick={()=>open(i)}>{label}</button>)}</nav>
       <footer>{notice||'方向键选择　　OK 确认　　返回键退出'}</footer>
     </>}
-    {page==='keys' && <article><small>遥控器检测</small><h2>{last}</h2>
-      <p>按方向键或 OK 查看键值，按返回键结束检测</p>
-      <p>Esc ／ Backspace ／ BrowserBack</p></article>}
+    {page==='keys' && <RemoteTest back={()=>go('home')}/>}
     {page==='login' && <article>
       <small>{real?'B 站官方网页登录':'模拟登录 · 不会连接 B 站'}</small>
       <h2>{real&&phase==='waiting'?'请在 B 站官方窗口扫码登录':real&&phase==='loading'?'正在打开官方登录页':messages[phase]}</h2>
@@ -228,9 +273,10 @@ function App() {
         !real&&phase==='scanned'?'模拟确认':phase==='verified'?'结束测试':'取消'}</button>
       {!real && invoke && <p>真实扫码需启用 web-login 功能</p>}
     </article>}
-    {page==='quit' && <article><h2>退出 Bilicc？</h2>
-      <button ref={!exit?button:null} onClick={()=>go('home')}>取消</button>
-      <button ref={exit?button:null} onClick={()=>{if(exit) quit(); else setExit(true)}}>退出</button>
+    {(page==='quit'||page==='signout') && <article><h2>{page==='signout'?'退出当前账号？':'退出 Bilicc？'}</h2>
+      {page==='signout'&&<p>将清除本机登录信息，保留播放进度。下次登录需要重新扫码。</p>}
+      <button ref={!exit?button:null} onClick={dismiss}>取消</button>
+      <button ref={exit?button:null} onClick={()=>{if(exit)quit();else setExit(true)}}>{page==='signout'?'确认退出登录':'退出'}</button>
       <p>{notice}</p></article>}
   </main>
 }

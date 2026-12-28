@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState,type ReactNode} from 'react'
-import {action,move} from './core'
+import {pageStep,action,move} from './core'
 import {invoke,type Video} from './library'
 import Watch from './Watch'
 
@@ -63,10 +63,12 @@ export default function SeasonFollows({sidebar,account,login,back,returnLabel='�
     if(detail)return
     function press(e:KeyboardEvent){
       if(e.ctrlKey||e.altKey||e.metaKey)return
+      const delta=pageStep(e)
+      if(delta){turn(delta);return}
       const k=action(e.key,e.repeat)
       if(!k)return
       e.preventDefault()
-      if(k==='back'){back();return}
+      if(k==='back'){if(toolbar)top(false);else back();return}
       if(toolbar){
         if(k==='left'||k==='right')switchTo(move(tab,tabs.length,k))
         else if(k==='ok'||k==='down')top(false)
@@ -117,6 +119,6 @@ export default function SeasonFollows({sidebar,account,login,back,returnLabel='�
           <b>{v.title}</b><small>{v.author}</small>
         </button>)}</div>}
     </div>
-    <footer>{toolbar?'← → 切换追番或追剧　　↓ 进入列表':'↑ 切换追番或追剧　　← → 边缘翻页　　OK 确认'}　　返回{returnLabel}</footer>
+    <footer>{toolbar?'← → 切换追番或追剧　　↓ 或返回回到列表':'↑ 切换追番或追剧　　← → 边缘翻页　　OK 确认　　返回'+returnLabel}</footer>
   </section>
 }

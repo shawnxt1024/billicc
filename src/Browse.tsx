@@ -1,5 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react'
-import {action,clockTime,gridMove,pageEntry,pageSize} from './core'
+import {pageStep,action,clockTime,gridMove,pageEntry,pageSize} from './core'
 import {invoke,recent,type Recent,type Video} from './library'
 import Keyboard from './Keyboard'
 import Watch from './Watch'
@@ -126,21 +126,26 @@ export default function Browse({mode,known,back,initialQuery=''}:Props){
   useEffect(()=>{
     if(editing||detail)return
     function press(e:KeyboardEvent){
+      const delta=pageStep(e)
+      if(delta){
+        if(!cells&&!busy&&visible.length){choosePhone(false);turn(delta)}
+        return
+      }
       const k=action(e.key,e.repeat)
       if(!k||e.altKey||e.ctrlKey||e.metaKey)return
       e.preventDefault()
       if(cells){if(k==='ok'||k==='back')setCells(undefined);return}
-      if(k==='back'){leave();return}
+      if(k==='back'){if(phone){seq.current++;choosePhone(false)}else leave();return}
       if(busy)return
       if(phone){
         if(k==='ok')void phoneSearch()
-        else if(k==='down'||k==='right')choosePhone(false)
+        else if(k==='down'||k==='right'){seq.current++;choosePhone(false)}
         return
       }
       if(!history&&k==='up'&&cursor<4){choosePhone(true);return}
       if(!visible.length){if(k==='ok')leave();return}
       if(k==='ok'){show(visible[cursor]);return}
-      const i=gridMove(cursor,visible.length,k)
+      const i=gridMove(cursor,visible.length,k,4,true)
       if(i!==cursor)focus(i)
       else if(k==='right')turn(1)
       else if(k==='left')turn(-1)
@@ -172,6 +177,6 @@ export default function Browse({mode,known,back,initialQuery=''}:Props){
       </div>
       <b>{v.title}</b><small>{v.part?(v.id.startsWith('ss')?'第'+v.part+'集':'P'+v.part)+' · ':''}{v.author}</small>
     </button>)}</div>
-    <footer>{!history&&'首行 ↑ 手机扫码搜索　　'}← → 边缘翻页　　OK 进入详情　　返回{initialQuery?'分类':history?'菜单':'修改关键词'}</footer>
+    <footer>{phone?'OK 显示二维码　　↓ 或返回回到结果':<>{!history&&'首行 ↑ 手机扫码搜索　　'}← → 边缘翻页　　OK 进入详情　　返回{initialQuery?'分类':history?'菜单':'修改关键词'}</>}</footer>
   </section>
 }

@@ -609,6 +609,79 @@ fn results(body: &Value) -> Reply<Value> {
     Ok(serde_json::json!({"items":items,"pages":body["numPages"].as_u64().unwrap_or(1).min(50)}))
 }
 
+fn suggestion_terms(body: &Value, hot: bool) -> Reply<Vec<String>> {
+    let (rows, key) = if hot {
+        (&body["data"]["trending"]["list"], "keyword")
+    } else {
+        (&body["result"]["tag"], "value")
+    };
+    let mut words = Vec::new();
+    if rows.is_null() {
+        return Ok(words);
+    }
+    for row in rows.as_array().ok_or("format")? {
+        if let Some(word) = row[key].as_str().map(str::trim) {
+            if !word.is_empty()
+                && word.chars().count() <= 64
+                && !word.chars().any(char::is_control)
+                && !words.iter().any(|w| w == word)
+            {
+                words.push(word.to_owned());
+                if words.len() == 12 {
+                    break;
+                }
+            }
+        }
+    }
+    Ok(words)
+}
+
+#[tauri::command]
+pub async fn search_suggestions(term: String) -> Reply<Vec<String>> {
+    let term = term.trim();
+    if term.chars().count() > 64 || term.chars().any(char::is_control) {
+        return Err("input");
+    }
+    // Public suggestions never need the viewer's session.
+    let client = client()?;
+    let request = if term.is_empty() {
+        client
+            .get("https://api.bilibili.com/x/web-interface/search/square")
+            .query(&[("limit", "12")])
+    } else {
+        client
+            .get("https://s.search.bilibili.com/main/suggest")
+            .query(&[
+                ("func", "suggest"),
+                ("suggest_type", "accurate"),
+                ("sub_type", "tag"),
+                ("main_ver", "v1"),
+                ("term", term),
+            ])
+    };
+    let body = response_body(request.timeout(Duration::from_secs(3))).await?;
+    suggestion_terms(&body, term.is_empty())
+}
+
+#[test]
+fn suggestions_keep_plain_terms_and_drop_duplicates() {
+    let body = serde_json::json!({"result":{"tag":[{"value":" 鬼灭之刃 "},{"value":"鬼灭之刃"},{"name":"ignore"},{"value":""}]},"data":{"trending":{"list":[{"keyword":"音乐"}]}}});
+    assert_eq!(suggestion_terms(&body, false).unwrap(), ["鬼灭之刃"]);
+    assert_eq!(suggestion_terms(&body, true).unwrap(), ["音乐"]);
+}
+
+#[test]
+#[ignore = "contacts Bilibili"]
+fn public_suggestions_and_trending() {
+    for term in ["", "gmzr"] {
+        assert!(
+            !tauri::async_runtime::block_on(search_suggestions(term.into()))
+                .unwrap()
+                .is_empty()
+        );
+    }
+}
+
 #[tauri::command]
 pub async fn search(keyword: String, page: u32, state: State<'_, Login>) -> Reply<Value> {
     let term = keyword.trim();

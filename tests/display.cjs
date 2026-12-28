@@ -39,9 +39,12 @@ async function check(css,bundle){
       switch(cmd){
         case 'web_enabled':return true
         case 'restore':return '电视端用户'
+        case 'profile':return 'guest'
+        case 'search_suggestions':return [name,'鬼灭之刃','音乐','海贼王','凡人修仙传']
         case 'popular':return items.slice(0,8)
         case 'season_follows':return {items:items.slice(0,5),total:10}
         case 'season':return {profile:'test',pages:items.map((v,i)=>({cid:'ep'+i,name,duration:1200}))}
+        case 'personal':return {items:items.slice(0,8).map(v=>({...v,badge:'看到 32:58',viewed:1700000000})),next:'',folders:[]}
         case 'account_info':return {name,uid:'123456789012',level:6,exp:27000,member:'年度大会员',web:true,following:1999,followers:9999999,coins:12345.5}
         default:throw Error(cmd)
       }
@@ -70,7 +73,9 @@ async function check(css,bundle){
       if(problems.length)issues.push([width,height,label,...new Set(problems)])
     }
     await wait(150)
-    inspect('home','.cards button')
+    inspect('recommend','.catalog .cards button')
+    await click('热门视频')
+    inspect('popular','.catalog .cards button')
     await click('分类')
     inspect('categories','.channels button')
     await key('Escape')
@@ -80,13 +85,43 @@ async function check(css,bundle){
     inspect('episodes','.season-actions button')
     await key('Escape')
     await key('Escape')
+    w.localStorage.setItem('bilicc.search:guest',JSON.stringify([name.slice(0,60),'音乐','鬼灭之刃','海贼王']))
+    await click('搜索')
+    inspect('search keyboard','.row1 button')
+    await key('ArrowUp')
+    inspect('trending','.row0 button')
+    await key('Escape')
     await click('设置')
     inspect('settings','.preferences button')
+    for(let i=0;i<5;i++)await key('ArrowDown')
+    await key('Enter')
+    inspect('remote test','article button')
+    await key('Escape')
+    inspect('remote return','.preferences button:nth-of-type(6)')
     await key('Escape')
     await click('我的账号')
     inspect('account','.account-links button')
     await key('ArrowDown')
     inspect('account actions','.account-actions button')
+    await key('ArrowUp')
+    await key('ArrowRight')
+    await key('ArrowRight')
+    d.activeElement.blur()
+    w.dispatchEvent(new w.Event('focus'))
+    inspect('restored shortcut','.account-links button:nth-child(3)')
+    await key('Enter')
+    inspect('history','.browse .cards button')
+    await key('Escape')
+    inspect('history return','.account-links button:nth-child(3)')
+    await key('ArrowDown')
+    await key('ArrowRight')
+    await key('Enter')
+    inspect('logout cancel','article button:first-of-type')
+    await key('Escape')
+    inspect('logout return','.account-actions button:last-child')
+    await key('Escape')
+    await key('Escape')
+    inspect('quit cancel','article button:first-of-type')
     frame.remove()
   }
   return {checked,issues}
@@ -96,11 +131,11 @@ const file=path.join(root,'test.html')
 const args=JSON.stringify([css,bundle]).replaceAll('<','\\u003c')
 fs.writeFileSync(file,'<!doctype html><meta charset="utf-8"><body><script>('+check.toString()+')(...'+args+').then(r=>document.body.textContent=JSON.stringify(r)).catch(e=>document.body.textContent=String(e))</script>')
 const result=spawnSync(browser,['--headless','--no-first-run','--disable-background-networking',
-  '--user-data-dir='+path.join(root,'profile'),'--virtual-time-budget=30000','--dump-dom',pathToFileURL(file).href],
+  '--user-data-dir='+path.join(root,'profile'),'--virtual-time-budget=45000','--dump-dom',pathToFileURL(file).href],
   {encoding:'utf8',windowsHide:true,timeout:90000,maxBuffer:5e6})
 if(result.error)throw result.error
 const output=result.stdout.match(/<body>([^<]+)<\/body>/)?.[1]
 if(!output)throw Error('Missing display result '+result.status+' '+result.stderr.slice(-300))
 console.log(output)
 const report=JSON.parse(output)
-if(report.issues.length||report.checked<54)process.exitCode=1
+if(report.issues.length||report.checked!==162)process.exitCode=1

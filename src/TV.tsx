@@ -3,16 +3,20 @@ import {createRoot} from 'react-dom/client'
 import {Player,type PlatformMedia} from './Watch'
 
 type Config={
-  episode:string,title:string,index:number,start:number,rate:number,volume:number,step:number,duration?:number,comments?:boolean,
+  episode:string,paused?:boolean,title:string,index:number,start:number,rate:number,volume:number,step:number,duration?:number,comments?:boolean,
   parts:{name:string,blocked:boolean}[]
 }
 
 // The site owns the media source. Only the existing video element and visible quality menu are used.
 export function mountTV(cfg:Config,css:string,exit:(time:number,duration:number,next:number,dm?:number)=>void){
-  if(window.top!==window||location.origin!=='https://www.bilibili.com'||
-    location.pathname!=='/bangumi/play/'+cfg.episode)return
+  const video=cfg.episode.startsWith('BV')
+  if(window.top!==window||location.origin!=='https://www.bilibili.com')return
+  if(video){
+    if(location.pathname.replace(/\/$/,'')!=='/video/'+cfg.episode||
+       Number(new URLSearchParams(location.search).get('p')||1)!==cfg.index+1)return
+  }else if(location.pathname!=='/bangumi/play/'+cfg.episode)return
   const loading=document.createElement('div')
-  loading.textContent='正在加载本集…'
+  loading.textContent=video?'正在加载 1080P…':'正在加载本集…'
   loading.style.cssText='position:fixed;inset:0;display:grid;place-items:center;color:#cad5ef;background:#050817;font:2.5vh Microsoft YaHei;z-index:2147483647'
   let comments=cfg.comments===true
   let current:HTMLVideoElement|undefined,closed=false
@@ -26,7 +30,7 @@ export function mountTV(cfg:Config,css:string,exit:(time:number,duration:number,
   shadow.append(container)
   const root=createRoot(container)
   const pages=cfg.parts.map((part,i)=>({cid:String(i),duration:0,name:part.name,blocked:part.blocked?'不可播放':''}))
-  const item={id:'ss',title:cfg.title,cover:null,views:0,author:'',seconds:0,description:''}
+  const item={id:video?cfg.episode:'ss',title:cfg.title,cover:null,views:0,author:'',seconds:0,description:''}
   function leave(next=-1){
     if(closed||!current)return
     closed=true
@@ -35,6 +39,7 @@ export function mountTV(cfg:Config,css:string,exit:(time:number,duration:number,
     if(cfg.comments===undefined)exit(...args)
     else exit(...args,Number(comments))
   }
+  let selectedHD=false
   function attach(v:HTMLVideoElement,player:HTMLElement){
     if(!host.isConnected){
       const style=document.createElement('style')
@@ -89,19 +94,35 @@ export function mountTV(cfg:Config,css:string,exit:(time:number,duration:number,
     if(!setComments(comments,true))setComments(false,true)
     const platform:PlatformMedia={
       comments,setComments,
-      element:v,prefs:{rate,volume,step:cfg.step,quality:0},
+      paused:cfg.paused,element:v,prefs:{rate,volume,step:cfg.step,quality:0},
       qualities(){
         const entries=options()
         const selected=entries.find(n=>n.classList.contains('bpx-state-active')||n.textContent?.trim().startsWith(name()))
         return {quality:selected?id(selected):0,choices:[...new Set(entries.map(id))],url:''}
       },
-      select(q){options().find(n=>id(n)===q)?.click()},
+      select(q){selectedHD=true;options().find(n=>id(n)===q)?.click()},
       label(q){return options().find(n=>id(n)===q)?.textContent?.trim().slice(0,18)||name()}
     }
     flushSync(()=>root.render(<Player key={++generation} platform={platform} item={item} index={cfg.index}
       detail={{pages,profile:''}} start={start} leave={()=>leave()} change={leave}/>))
     player.setAttribute('data-bilicc-tv','')
     document.documentElement.setAttribute('data-bilicc-screen','')
+    if(video)v.addEventListener('error',()=>{if(current===v&&!closed)leave(-2)},{once:true})
+    if(video&&!selectedHD){
+      let attempts=0
+      const hdTimer=window.setInterval(()=>{
+        if(closed||v!==current||selectedHD){clearInterval(hdTimer);return}
+        const hd=options().find(n=>id(n)===80)
+        if(hd){
+          selectedHD=true
+          clearInterval(hdTimer)
+          if(!hd.classList.contains('bpx-state-active'))hd.click()
+        }else if(++attempts>=24){
+          clearInterval(hdTimer)
+          leave(-2)
+        }
+      },250)
+    }
     loading.remove()
   }
   let generation=0
@@ -110,7 +131,13 @@ export function mountTV(cfg:Config,css:string,exit:(time:number,duration:number,
     if(!document.documentElement)return
     observer.disconnect()
     document.documentElement.append(loading)
-    setTimeout(()=>loading.remove(),10000)
+    if(video)setTimeout(()=>{
+      if(!current&&!closed){
+        closed=true
+        exit(0,0,-2,Number(comments))
+      }
+    },18000)
+    else setTimeout(()=>loading.remove(),10000)
   }
   const observer=new MutationObserver(cover)
   observer.observe(document,{childList:true})

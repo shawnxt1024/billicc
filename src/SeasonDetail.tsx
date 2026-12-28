@@ -1,5 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react'
-import {action,clockTime,gridMove,move} from './core'
+import {pageStep,action,clockTime,gridMove,move} from './core'
 import {invoke,type Video} from './library'
 import type {Part} from './Watch'
 import QR from './QR'
@@ -31,6 +31,7 @@ export default function SeasonDetail({video,episodes,index,select,position,play,
     focus(0)
   }
   function choose(i:number){
+    seq.current++
     const label=labels[i]
     if(label==='返回片库'){back();return}
     if(label==='选集'){enter(true);return}
@@ -58,6 +59,15 @@ export default function SeasonDetail({video,episodes,index,select,position,play,
   useEffect(()=>{
     function handle(e:KeyboardEvent){
       if(e.altKey||e.ctrlKey||e.metaKey)return
+      const delta=pageStep(e)
+      if(delta){
+        const next=start+delta*perPage
+        if(!matrix&&next>=0&&next<episodes.length){
+          enter(true)
+          change(Math.min(next+index-start,episodes.length-1))
+        }
+        return
+      }
       const k=action(e.key,e.repeat)
       if(!k)return
       e.preventDefault()
@@ -75,8 +85,8 @@ export default function SeasonDetail({video,episodes,index,select,position,play,
         }
       }else if(k==='back')back()
       else if(k==='ok')choose(cursor)
-      else if(k==='down'&&episodes.length>1)enter(true)
-      else if(k==='left'||k==='right')focus(move(cursor,labels.length,k))
+      else if(k==='down'&&episodes.length>1){seq.current++;enter(true)}
+      else if(k==='left'||k==='right'){seq.current++;focus(move(cursor,labels.length,k))}
     }
     window.addEventListener('keydown',handle)
     return ()=>window.removeEventListener('keydown',handle)

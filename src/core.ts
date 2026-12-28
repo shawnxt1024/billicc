@@ -8,6 +8,32 @@ export function action(key:string, repeat:boolean) {
   return repeat && (value === 'ok' || value === 'back') ? undefined : value
 }
 
+// Limit OS key repeat without delaying independent taps.
+export function limitDirectionRepeats(){
+  let previous=''
+  let at=-Infinity
+  function filter(e:KeyboardEvent){
+    if(e.isComposing||e.altKey||e.ctrlKey||e.metaKey||!e.key.startsWith('Arrow'))return
+    if(e.repeat&&e.key===previous&&e.timeStamp-at<90){
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      return
+    }
+    previous=e.key
+    at=e.timeStamp
+  }
+  window.addEventListener('keydown',filter,true)
+  return ()=>window.removeEventListener('keydown',filter,true)
+}
+
+// Only the foreground view may consume paging keys. A held key must not skip pages.
+export function pageStep(event:KeyboardEvent){
+  if(event.altKey||event.ctrlKey||event.metaKey||event.isComposing)return 0
+  if(event.key!=='PageUp'&&event.key!=='PageDown')return 0
+  event.preventDefault()
+  return event.repeat?0:event.key==='PageDown'?1:-1
+}
+
 export function move(index:number, count:number, key:string) {
   if (key === 'left' || key === 'up') return Math.max(0,index-1)
   if (key === 'right' || key === 'down') return Math.min(count-1,index+1)

@@ -16,6 +16,6 @@
     "active":true,
     "targets":["nsis"],
     "icon":["icons/icon.ico"],
-    "windows":{"nsis":{"installMode":"currentUser","languages":["SimpChinese"]}}
+    "windows":{"nsis":{"installerIcon":"icons/icon.ico","installMode":"currentUser","languages":["SimpChinese"]}}
   }
 }

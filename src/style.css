@@ -66,13 +66,24 @@ button:disabled { opacity:.42 }
 .part button { flex:none; font-size:2vh; padding:1.5vh 1.5vw }
 .online { z-index:2 }
 .online video { object-fit:contain }
-.keyboard { margin:3vh auto; max-width:72vw }
+.keyboard { margin:2vh auto; max-width:78vw }
+.keyboard .query { display:flex; align-items:center; gap:2vw }
+.keyboard .query b { flex:1; overflow:hidden; text-overflow:ellipsis; font-weight:500 }
+.keyboard .query small { flex:none; color:#ff9ac1 }
 .query { background:#0e1425; border-radius:1.5vh; padding:1.8vh 2vw; font-size:3.2vh; white-space:nowrap; overflow:hidden; text-align:right }
-.keyrow { display:grid; grid-template-columns:repeat(9,1fr); height:8.6vh; gap:1.2vw; margin:1.6vh 0 }
+.keyrow { display:grid; grid-template-columns:repeat(9,1fr); height:7.6vh; gap:1.1vw; margin:1.35vh 0 }
 .keyrow button { padding:0; font-size:3vh }
 .keyrow small { grid-column:1/-1; align-self:center; text-align:center }
-.row0 button { background:#353759; font-size:2.4vh }
-.row5 { grid-template-columns:repeat(5,1fr) }
+.row0 { display:flex }
+.row0 small { flex:1 }
+.row0 button,.row6 button { flex:1; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; padding:0 .45vw; background:#353759; font-size:2.2vh }
+.row0 button:first-child,.row0 button:last-child { flex:0 0 3vw; font-size:3vh }
+.row5 { grid-template-columns:repeat(7,1fr) }
+.row5 button { font-size:2.2vh }
+.row6 { display:flex; align-items:stretch; height:6vh; margin-top:2vh }
+.row6 small { flex:none; letter-spacing:0 }
+.row6 button:last-child { flex:0 0 9vw }
+.keyboard footer { font-size:2vh }
 .row5 button:last-child { background:#a62c63 }
 .keyrow button:focus { background:white }
 .browse { margin-top:4vh }

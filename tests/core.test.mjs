@@ -92,3 +92,16 @@ test('all category tiles are reachable without wrapping and partial rows clamp',
   assert.equal(gridMove(5,25,'left',5,true),5)
   assert.equal(gridMove(9,13,'down',5,true),12)
 })
+
+test('paging ignores repeats and modified keys, direction taps remain immediate',async()=>{
+  const {pageStep,gridMove}=await import('../.test/core.js')
+  let prevented=0
+  const event={key:'PageDown',preventDefault(){prevented++}}
+  assert.equal(pageStep(event),1)
+  assert.equal(pageStep({...event,key:'PageUp'}),-1)
+  assert.equal(pageStep({...event,repeat:true}),0)
+  assert.equal(pageStep({...event,ctrlKey:true}),0)
+  assert.equal(pageStep({...event,isComposing:true}),0)
+  assert.equal(prevented,3)
+  assert.equal(gridMove(3,6,'down',4,true),5)
+})
