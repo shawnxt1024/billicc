@@ -12,7 +12,7 @@ Bilicc is an independent Bilibili client built primarily for **Windows desktops*
 
 The installer and app interface are in Simplified Chinese. The menu names below match what you’ll see on screen.
 
-1. Run `Bilicc_0.1.0_x64-setup.exe` on a Windows x64 PC. Stay online during the first installation. Bilicc requires the Microsoft Edge WebView2 Runtime.
+1. Run [Bilicc_0.1.0_x64-setup.exe](https://github.com/shawnxt1024/billicc/releases/download/v0.1.0/Bilicc_0.1.0_x64-setup.exe) on a Windows x64 PC. Stay online during the first installation. Bilicc requires the Microsoft Edge WebView2 Runtime.
 2. Launch Bilicc to open **For You (为你推荐)**. Select a video with the arrow keys, press **OK / Enter** to view its details, then confirm to play.
 3. Press **Back / Esc** to reach the sidebar. Use Up and Down to choose Popular (热门视频), Categories (分类), or Search (搜索). Press Right or OK to enter.
 4. For favorites, watch history, and followed series, select **Scan to sign in (扫码登录)** at the bottom of the sidebar. Scan the QR code with the Bilibili mobile app and confirm on your phone. The menu entry changes to My Account (我的账号).

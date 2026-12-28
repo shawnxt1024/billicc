@@ -10,7 +10,7 @@ Bilicc 是一款主要面向 **Windows 桌面** 的第三方哔哩哔哩（B 站
 
 ## 安装和首次使用
 
-1. 在 Windows x64 电脑上运行 `Bilicc_0.1.0_x64-setup.exe`，按提示完成安装。首次安装请保持联网，应用需要 Microsoft Edge WebView2 运行时。
+1. 在 Windows x64 电脑上运行 [Bilicc_0.1.0_x64-setup.exe](https://github.com/shawnxt1024/billicc/releases/download/v0.1.0/Bilicc_0.1.0_x64-setup.exe)，按提示完成安装。首次安装请保持联网，应用需要 Microsoft Edge WebView2 运行时。
 2. 启动 Bilicc，首页会打开「为你推荐」。用方向键选中视频，按 **OK / Enter** 查看详情，再确认播放。
 3. 要切换栏目，按**返回 / Esc** 回到左侧菜单，用上下键选中「热门视频」「分类」或「搜索」，按右键或确认进入。
 4. 想看自己的收藏、历史记录和追番追剧，选择左侧菜单底部的「扫码登录」，使用哔哩哔哩手机 App 扫码并确认。登录成功后，该入口变为「我的账号」。
