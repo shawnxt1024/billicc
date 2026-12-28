@@ -126,8 +126,8 @@ aside { min-height:66vh }
 .posters b { font-size:2.45vh; height:6.62vh }
 .posters small { font-size:2vh }
 .season { margin-top:3vh }
-.synopsis { display:flex; gap:3vw; align-items:center; height:39vh; margin-bottom:2vh }
-.synopsis>img { width:26vh; height:38vh; border-radius:1.5vh; object-fit:cover }
+.synopsis { display:flex; gap:3vw; align-items:center; height:35vh; margin-bottom:2vh }
+.synopsis>img { width:23vh; height:34vh; border-radius:1.5vh; object-fit:cover }
 .synopsis>div { min-width:0 }
 .synopsis h2,.synopsis b,.episodes b,.episodes small { white-space:nowrap; text-overflow:ellipsis; overflow:hidden; display:block }
 .synopsis h2 { margin:1vh 0; font-size:4.4vh }
@@ -135,8 +135,8 @@ aside { min-height:66vh }
 .synopsis b { font-size:2.35vh; color:#ffbad8 }
 .season-actions { display:flex; gap:1.2vw; margin-top:2.7vh }
 .season-actions button { white-space:nowrap; padding:1.55vh 1vw; font-size:2.1vh }
-.episodes { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:1.9vh 1.25vw }
-.episodes button { min-width:0; text-align:left; padding:1.45vh 1vw; font-size:2.15vh }
+.episodes { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:1.6vh 1.25vw }
+.episodes button { min-width:0; text-align:left; padding:1.1vh 1vw; font-size:2.15vh }
 .episodes small { margin-top:.4vh; font-size:1.75vh; color:inherit; opacity:.85; letter-spacing:0 }
 .episodes .chosen:not(:focus) { background:#5c3556; color:#ffe2ef }
 

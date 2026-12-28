@@ -26,7 +26,7 @@ async function setup(t,load=batch,series=false,login=false){
       case 'popular':return batch('popular',1).slice(0,8)
       case 'category':calls.push(args);return load(args.key,args.page)
       case 'seasons':return series&&args.page===1?batch('ss',1).slice(0,10).map(v=>({...v,id:v.title})):[]
-      case 'season':return {profile:series==='web'?'user-7':'guest',webPlayback:series==='web',pages:Array.from({length:12},(_,i)=>({cid:'ep'+(i+1),name:'集数'+(i+1),duration:180}))}
+      case 'season':return {profile:series==='web'?'user-7':'guest',webPlayback:series==='web',pages:Array.from({length:34},(_,i)=>({cid:'ep'+(i+1),name:'集数'+(i+1),duration:180}))}
       case 'episode_qr':calls.push({cmd,args});return [[true]]
       case 'official_episode':calls.push({cmd,args});return args.tv?{time:57,duration:180,next:series==='chain'&&args.tv.index===0?1:-1}:null
       case 'episode_stream':calls.push({cmd,args});if(series==='media'||series==='chain')return {url:'https://example.invalid/video',quality:64,choices:[64]};throw 'preview'
@@ -113,7 +113,8 @@ test('season selection restores progress, opens the selected official episode an
   assert.equal(d.querySelectorAll('.posters button').length,5)
   await key(ok)
   focus('续播')
-  await key(down,right,right,right,right)
+  assert.equal(d.querySelectorAll('.episodes button').length,15)
+  await key(down,down,down,left)
   focus('集数11')
   await key(ok,right,right,ok,right,ok)
   assert.deepEqual(calls.map(c=>[c.cmd,c.args.episode]),[['official_episode','ep11'],['episode_qr','ep11']])
@@ -286,7 +287,7 @@ test('category paging keys and episode page keys stay in their grids',async t=>{
   await key('PageUp')
   focus('ss4')
   await key(ok,down,'PageDown')
-  focus('集数11')
+  focus('集数16')
   await key('PageUp')
   focus('集数1')
 })
@@ -301,4 +302,20 @@ test('choosing return on the end screen cancels auto advance',async t=>{
   assert.equal(exits.length,0)
   await press(ok)
   assert.deepEqual(exits,[[180,180,-1]])
+})
+
+test('third episode row keeps focus across full pages and reaches a short last page',async t=>{
+  const {d,key}=await setup(t,batch,true)
+  const selected=()=>d.activeElement.querySelector('b')?.textContent
+  await key(ok,ok,down,down,down)
+  assert.equal(selected(),'集数11')
+  await key(right,right,right,right,right)
+  assert.equal(selected(),'集数26')
+  await key(left)
+  assert.equal(selected(),'集数15')
+  await key('PageDown')
+  assert.equal(selected(),'集数30')
+  await key(right)
+  assert.equal(selected(),'集数31')
+  assert.equal(d.querySelectorAll('.episodes button').length,4)
 })

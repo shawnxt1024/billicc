@@ -43,7 +43,7 @@ async function check(css,bundle){
         case 'search_suggestions':return [name,'鬼灭之刃','音乐','海贼王','凡人修仙传']
         case 'popular':return items.slice(0,8)
         case 'season_follows':return {items:items.slice(0,5),total:10}
-        case 'season':return {profile:'test',pages:items.map((v,i)=>({cid:'ep'+i,name,duration:1200}))}
+        case 'season':return {profile:'test',pages:Array.from({length:15},(_,i)=>({cid:'ep'+i,name,duration:1200}))}
         case 'personal':return {items:items.slice(0,8).map(v=>({...v,badge:'看到 32:58',viewed:1700000000})),next:'',folders:[]}
         case 'account_info':return {name,uid:'123456789012',level:6,exp:27000,member:'年度大会员',web:true,following:1999,followers:9999999,coins:12345.5}
         default:throw Error(cmd)
@@ -83,6 +83,11 @@ async function check(css,bundle){
     inspect('follows','.posters button')
     await key('Enter')
     inspect('episodes','.season-actions button')
+    const episodes=Array.from(d.querySelectorAll('.episodes button'))
+    if(episodes.length!==15||new Set(episodes.map(b=>b.offsetTop)).size!==3)issues.push([width,height,'episode rows'])
+    for(let i=0;i<3;i++)await key('ArrowDown')
+    inspect('third row','.episodes button:nth-child(11)')
+    await key('Escape')
     await key('Escape')
     await key('Escape')
     w.localStorage.setItem('bilicc.search:guest',JSON.stringify([name.slice(0,60),'音乐','鬼灭之刃','海贼王']))
@@ -138,4 +143,4 @@ const output=result.stdout.match(/<body>([^<]+)<\/body>/)?.[1]
 if(!output)throw Error('Missing display result '+result.status+' '+result.stderr.slice(-300))
 console.log(output)
 const report=JSON.parse(output)
-if(report.issues.length||report.checked!==162)process.exitCode=1
+if(report.issues.length||report.checked!==171)process.exitCode=1

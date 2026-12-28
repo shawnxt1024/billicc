@@ -255,3 +255,19 @@ test('enter follows native tab focus instead of the previous arrow selection',as
   await key(left)
   focus('首选画质')
 })
+
+test('recommendations show only refresh while popular keeps numbered paging',async t=>{
+  const {d,key,focus}=await setup(t)
+  const title=()=>d.querySelector('.pager b').textContent
+  const buttons=()=>Array.from(d.querySelectorAll('.pager button'),b=>b.textContent)
+  assert.equal(title(),'为你推荐')
+  assert.deepEqual(buttons(),['刷新'])
+  await key(up)
+  focus('刷新')
+  await key(ok)
+  focus('more videos')
+  assert.equal(title(),'为你推荐')
+  await key(back,down,ok)
+  assert.match(title(),/热门视频.*1/)
+  assert.deepEqual(buttons(),['上一页','下一页'])
+})

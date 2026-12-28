@@ -8,7 +8,8 @@ type Props={
   video:Video,episodes:Part[],index:number,select:(i:number)=>void,
   position:number,play:(t:number)=>void,back:()=>void
 }
-const perPage=10
+const columns=5
+const perPage=columns*3
 export default function SeasonDetail({video,episodes,index,select,position,play,back}:Props){
   const [cursor,focus]=useState(0)
   const [grid,enter]=useState(false)
@@ -73,15 +74,17 @@ export default function SeasonDetail({video,episodes,index,select,position,play,
       e.preventDefault()
       if(matrix){if(k==='back'||k==='ok')display(undefined);return}
       if(grid){
-        if(k==='back'||k==='up'&&index-start<5){enter(false);focus(0);return}
+        if(k==='back'||k==='up'&&index-start<columns){enter(false);focus(0);return}
         if(k==='ok'){focus(0);enter(false);return}
         const i=index-start
-        const target=gridMove(i,page.length,k,5,true)
+        const target=gridMove(i,page.length,k,columns,true)
+        const row=Math.floor(i/columns)
         if(i!==target)change(start+target)
-        else if(k==='left'&&start>0)change(start-perPage+(i>=5?9:4))
+        else if(k==='left'&&start>0)change(start-perPage+(row+1)*columns-1)
         else if(k==='right'&&start+perPage<episodes.length){
           const remaining=episodes.length-start-perPage
-          change(start+perPage+(i>=5&&remaining>5?5:0))
+          const lastRow=Math.floor((remaining-1)/columns)
+          change(start+perPage+Math.min(row,lastRow)*columns)
         }
       }else if(k==='back')back()
       else if(k==='ok')choose(cursor)

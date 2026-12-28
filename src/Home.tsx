@@ -66,6 +66,7 @@ export default function Home({catalog,open,account}:Props){
   const [section,enter]=useState<Section|null>(null)
   const labels={...menuItems,account:account?'我的账号':'扫码登录'}
   const [pending,request]=useState<number|null>(null)
+  const [toolbar,top]=useState(false)
   const [hint,notify]=useState('')
   useEffect(()=>{
     let live=true
@@ -120,13 +121,15 @@ export default function Home({catalog,open,account}:Props){
       .finally(()=>{if(live)request(null)})
     return ()=>{live=false}
   },[pending])
-  useEffect(()=>active.current?.focus(),[menu,card,detail,state,page,pending,section])
+  useEffect(()=>active.current?.focus(),[menu,card,detail,state,page,pending,section,toolbar])
   function turn(n:number){
     if(pending!==null||n<1||n>100||!items.length)return
+    top(false)
     notify('')
     request(n)
   }
   function choose(key:Menu){
+    top(false)
     catalog.first=false
     catalog.menu=key
     request(null)
@@ -163,8 +166,14 @@ export default function Home({catalog,open,account}:Props){
         if(k==='back'){request(null);select(-1)}
         return
       }
+      if(toolbar){
+        if(k==='back'||k==='down')top(false)
+        else if(k==='ok')turn(page+1)
+        return
+      }
       if(card>=0){
-        if(k==='back')select(-1)
+        if(k==='up'&&feed==='recommend'&&card<4&&items.length===pageSize&&page<100)top(true)
+        else if(k==='back')select(-1)
         else if(k==='ok')show(true)
         else if(k==='right'&&gridMove(card,items.length,k)===card){
           if(items.length===pageSize&&page<100)turn(page+1)
@@ -194,18 +203,21 @@ export default function Home({catalog,open,account}:Props){
   return <section className="catalog">
     {sidebar}
     <div>
-      <div className="pager"><b>{menuItems[feed]}　/　{page}</b>
+      <div className="pager"><b>{menuItems[feed]}{feed==='popular'&&'　/　'+page}</b>
         <small role="status">{pending!==null?'正在翻页…':hint}</small>
+        {feed==='recommend'?<button ref={toolbar?active:null}
+          disabled={pending!==null||items.length<pageSize||page>=100} onClick={()=>turn(page+1)}>刷新</button>:<>
         <button disabled={pending!==null||page===1} onClick={()=>turn(page-1)}>上一页</button>
         <button disabled={pending!==null||items.length<pageSize||page>=100} onClick={()=>turn(page+1)}>下一页</button>
+        </>}
       </div>
       {state?<article><p>{state}</p><button onClick={()=>choose(feed)}>重新加载</button></article>:
-      <div className="cards">{items.map((v,i)=><button key={v.id} ref={card===i?active:null}
-        onClick={()=>{if(pending===null){setMenu(feed);select(i);show(true)}}}>
+      <div className="cards">{items.map((v,i)=><button key={v.id} ref={!toolbar&&card===i?active:null}
+        onClick={()=>{if(pending===null){top(false);setMenu(feed);select(i);show(true)}}}>
         <div className="cover">{v.cover&&<img referrerPolicy="no-referrer" src={v.cover} alt="" onError={e=>e.currentTarget.hidden=true}/>}<em>{duration(v.seconds)}</em></div>
         <b>{v.title}</b><small>{v.author} · {v.views.toLocaleString()} 播放</small>
       </button>)}</div>}
     </div>
-    <footer>↑ ↓ 选择　　→ 进入栏目　　← → 在列表边缘翻页　　OK 查看详情　　返回键回菜单</footer>
+    <footer>{toolbar?'OK 刷新推荐　　↓ 或返回回到列表':(feed==='recommend'?'首行 ↑ 刷新':'↑ ↓ 选择')+'　　→ 进入栏目　　← → 在列表边缘翻页　　OK 查看详情　　返回键回菜单'}</footer>
   </section>
 }
